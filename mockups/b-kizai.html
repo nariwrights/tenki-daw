@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B案 卓上の機材 — てんきDAW</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --desk:#9A9890;
+    --alu:#D6D5CF;
+    --alu-line:#BDBCB5;
+    --key:#26262A;
+    --key-text:#E9E8E2;
+    --orange:#F2602B;
+    --lcd:#B9C7A0;
+    --lcd-ink:#27301C;
+  }
+  *{box-sizing:border-box;margin:0}
+  body{
+    font-family:"Zen Kaku Gothic New",sans-serif;background:var(--desk);color:var(--key);
+    min-height:100vh;display:grid;place-items:center;padding:32px 16px;
+  }
+  .device{
+    width:100%;max-width:760px;background:var(--alu);border-radius:14px;padding:24px;
+    box-shadow:0 1px 0 #fff8 inset, 0 2px 0 #00000026;
+    display:grid;gap:20px;
+  }
+  .top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:stretch}
+  .brand{font-size:12px;font-weight:700;color:#55544E;display:flex;justify-content:space-between;grid-column:1/-1}
+  .lcd{
+    background:var(--lcd);border-radius:6px;padding:14px 16px;font-family:"DotGothic16",monospace;color:var(--lcd-ink);
+    box-shadow:inset 0 2px 4px #0000002e;min-height:118px;display:grid;align-content:space-between;
+    font-variant-numeric:tabular-nums;
+  }
+  .lcd .l1{font-size:14px;display:flex;justify-content:space-between;gap:8px}
+  .lcd .l2{font-size:clamp(20px,4.2vw,28px);line-height:1.2;margin:6px 0}
+  .lcd .l3{font-size:14px;min-height:1.4em}
+  .lcd .bar{display:inline-block;height:9px;background:var(--lcd-ink);vertical-align:middle;margin-left:6px}
+  .transport{display:grid;grid-template-rows:1fr 1fr;gap:10px}
+  .tkey{
+    width:84px;border:0;border-radius:8px;cursor:pointer;font:700 13px "Zen Kaku Gothic New";
+    display:grid;place-items:center;gap:2px;padding:8px;
+    box-shadow:0 3px 0 #00000040;transition:transform .06s, box-shadow .06s;
+  }
+  .tkey:active,.tkey[aria-pressed="true"]{transform:translateY(2px);box-shadow:0 1px 0 #00000040}
+  .tkey:focus-visible,.pad:focus-visible{outline:3px solid var(--key);outline-offset:2px}
+  .play{background:var(--orange);color:#fff}
+  .stop{background:var(--key);color:var(--key-text)}
+
+  .section-name{font-size:12px;font-weight:700;color:#55544E;margin-bottom:8px}
+  .pads{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+  .pad{
+    position:relative;aspect-ratio:4/3;min-height:64px;border:0;border-radius:8px;background:var(--key);color:var(--key-text);
+    cursor:pointer;text-align:left;padding:10px;display:grid;align-content:space-between;overflow:hidden;
+    box-shadow:0 3px 0 #00000059;transition:transform .06s, box-shadow .06s;font-family:"Zen Kaku Gothic New";
+  }
+  .pad:hover{background:#2F2F34}
+  .pad:active{transform:translateY(2px);box-shadow:0 1px 0 #00000059}
+  .pad .name{font-size:13px;font-weight:700}
+  .pad .val{font-size:clamp(15px,2.8vw,22px);font-weight:700;font-variant-numeric:tabular-nums;position:relative;z-index:1}
+  .pad .fill{position:absolute;left:0;right:0;bottom:0;background:#FFFFFF14}
+  .pad.sel{outline:3px solid var(--orange);outline-offset:-3px}
+  .pad.sel .fill{background:#F2602B40}
+
+  .seq{display:grid;gap:6px}
+  .row{display:grid;grid-template-columns:64px repeat(16,minmax(0,1fr));gap:4px;align-items:center}
+  .row .tn{font-size:12px;font-weight:700;color:#3E3D38}
+  .st{height:22px;border-radius:3px;background:var(--alu-line)}
+  .st.on{background:var(--key)}
+  .st:nth-child(4n+2){margin-left:0}
+  .st.now{box-shadow:0 0 0 2px var(--orange)}
+  .row.ruler .st{background:none;height:auto;font-size:10px;color:#6C6B64;text-align:center}
+  .row.ruler .st.now{box-shadow:none;color:var(--orange);font-weight:700}
+  @media (max-width:560px){
+    .device{padding:16px;gap:16px;border-radius:10px}
+    .tkey{width:68px}
+    body{place-items:start center;padding-top:16px}
+    .lcd .l3{font-size:12px}
+    .pads{gap:8px}
+    .pad{padding:8px}
+    .pad .name{font-size:12px}
+    .row{grid-template-columns:40px repeat(16,minmax(0,1fr));gap:2px}
+    .pad{aspect-ratio:1/1}
+    .st{height:18px}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="device">
+  <div class="top">
+    <div class="brand"><span>てんきDAW</span><span>大阪市西区</span></div>
+    <div class="lcd" aria-live="polite">
+      <div class="l1"><span>12月4日 金</span><span>観測 15:00</span></div>
+      <div class="l2" id="lcdMain">晴れ ニ長調 ♩=84</div>
+      <div class="l3" id="lcdSub">パッドを押すと 効き方が出ます</div>
+    </div>
+    <div class="transport">
+      <button class="tkey play" id="play" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M3 2l11 6-11 6z"/></svg>再生</button>
+      <button class="tkey stop" id="stop"><svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect width="14" height="14"/></svg>停止</button>
+    </div>
+  </div>
+
+  <div>
+    <div class="section-name">今日の観測　8つのパッド</div>
+    <div class="pads" id="pads"></div>
+  </div>
+
+  <div>
+    <div class="section-name">16ステップ　日の出 6:49 から 日の入 16:47 までを1周</div>
+    <div class="seq" id="seq"></div>
+  </div>
+</div>
+<script>
+  const data=[
+    {n:'気温',v:'11.2℃',lvl:.42,to:'テンポ',out:'♩=84',why:'寒いほど ゆっくり'},
+    {n:'気圧',v:'1021',lvl:.7,to:'調',out:'ニ長調',why:'高気圧は 明るい調'},
+    {n:'湿度',v:'58%',lvl:.58,to:'残響',out:'深さ0.46',why:'湿るほど にじむ'},
+    {n:'雲量',v:'4/10',lvl:.4,to:'パッド',out:'2声',why:'曇るほど 厚い'},
+    {n:'風速',v:'3.1m/s',lvl:.25,to:'揺れ',out:'0.8Hz',why:'強いほど 揺れる'},
+    {n:'降水',v:'0mm',lvl:0,to:'雨粒',out:'なし',why:'降るほど 粒が増える'},
+    {n:'日照',v:'10時間',lvl:.6,to:'構成',out:'5場面',why:'日の出から日の入まで'},
+    {n:'日付',v:'12/4',lvl:.93,to:'乱数の種',out:'20261204',why:'同じ日は 同じ曲'},
+  ];
+  const pads=document.getElementById('pads'),main=document.getElementById('lcdMain'),sub=document.getElementById('lcdSub');
+  data.forEach((d,i)=>{
+    const b=document.createElement('button');b.className='pad';
+    b.innerHTML=`<span class="fill" style="height:${d.lvl*100}%"></span><span class="name">${d.n}</span><span class="val">${d.v}</span>`;
+    b.onclick=()=>{
+      document.querySelectorAll('.pad').forEach(p=>p.classList.remove('sel'));b.classList.add('sel');
+      main.textContent=`${d.n} ${d.v} → ${d.to} ${d.out}`;
+      sub.innerHTML=`${d.why}<span class="bar" style="width:${Math.max(2,d.lvl*80)}px"></span>`;
+    };
+    pads.appendChild(b);
+  });
+  const tracks={'ドラム':'1000100010001010','ベース':'1000001010000010','パッド':'1000000010000000','メロ':'0010010000100100'};
+  const seq=document.getElementById('seq');
+  const ruler=document.createElement('div');ruler.className='row ruler';
+  ruler.innerHTML='<span class="tn"></span>'+Array.from({length:16},(_,i)=>`<span class="st">${i%4===0?i/4+1:''}</span>`).join('');
+  seq.appendChild(ruler);
+  for(const [name,pat] of Object.entries(tracks)){
+    const r=document.createElement('div');r.className='row';
+    r.innerHTML=`<span class="tn">${name}</span>`+[...pat].map(c=>`<span class="st${c==='1'?' on':''}"></span>`).join('');
+    seq.appendChild(r);
+  }
+  let step=0,timer=null;
+  const playBtn=document.getElementById('play');
+  function show(){
+    document.querySelectorAll('.row').forEach(r=>{
+      const s=r.querySelectorAll('.st');s.forEach(x=>x.classList.remove('now'));s[step]?.classList.add('now');
+    });
+  }
+  playBtn.onclick=()=>{
+    if(timer)return;playBtn.setAttribute('aria-pressed','true');
+    timer=setInterval(()=>{step=(step+1)%16;show()},60000/84/4);show();
+  };
+  document.getElementById('stop').onclick=()=>{
+    clearInterval(timer);timer=null;playBtn.setAttribute('aria-pressed','false');
+    step=0;document.querySelectorAll('.st.now').forEach(x=>x.classList.remove('now'));
+  };
+</script>
+</body>
+</html>

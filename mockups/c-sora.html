@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C案 空の帯 — てんきDAW</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root{--white:#FFFFFF;--ink:#17202B}
+  *{box-sizing:border-box;margin:0}
+  html,body{height:100%}
+  body{font-family:"Zen Kaku Gothic New",sans-serif;color:var(--white);background:#6E8FB0;overflow-x:hidden}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  .ui{position:relative;min-height:100%;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto;padding:28px 32px 24px;gap:24px;
+      text-shadow:0 1px 12px #17202B33}
+  .head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+  .place{font-size:13px;font-weight:700;opacity:.85}
+  h1{font-family:"Zen Old Mincho",serif;font-weight:500;font-size:clamp(22px,5.4vw,68px);line-height:1.35;letter-spacing:.04em;margin-top:10px}
+  h1 span{white-space:nowrap}
+  .head > div{min-width:0}
+  .play{
+    flex:none;width:72px;height:72px;border-radius:50%;border:0;background:var(--white);color:var(--ink);cursor:pointer;
+    display:grid;place-items:center;font:700 12px "Zen Kaku Gothic New";gap:0;padding-top:6px;transition:transform .15s;
+  }
+  .play:hover{transform:scale(1.05)}
+  .play:active{transform:scale(.95)}
+  .play:focus-visible{outline:2px solid var(--white);outline-offset:4px}
+  .now{align-self:end;font-family:"Zen Old Mincho",serif;font-size:clamp(17px,2vw,22px);min-height:2.8em;transition:opacity .4s}
+  .now b{font-weight:700}
+  .axis{position:relative;height:34px;border-top:1px solid #FFFFFF99;font-size:12px;font-variant-numeric:tabular-nums}
+  .axis span{position:absolute;top:8px;transform:translateX(-50%);white-space:nowrap}
+  .axis span:first-child{transform:none}.axis span:last-child{transform:translateX(-100%)}
+  .playhead{position:fixed;top:0;bottom:0;width:1px;background:#FFFFFFCC;left:32px;pointer-events:none}
+  dl{display:grid;grid-template-columns:repeat(7,auto);justify-content:space-between;gap:10px 24px;font-size:13px}
+  dl div{display:grid;gap:2px}
+  dt{opacity:.8}
+  dd{font-weight:700;font-variant-numeric:tabular-nums}
+  dd small{font-weight:400;opacity:.85;font-size:12px;display:block}
+  dl div.active dd{text-decoration:underline;text-underline-offset:4px}
+  @media (max-width:760px){
+    .ui{padding:20px 18px 18px}
+    .play{width:60px;height:60px}
+    h1 span{white-space:normal}
+    h1{font-size:24px}
+    dl{grid-template-columns:repeat(2,1fr);gap:10px 16px}
+    .playhead{left:18px}
+    .axis span.mid{display:none}
+  }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<div class="playhead" id="ph"></div>
+<div class="ui">
+  <div class="head">
+    <div>
+      <div class="place">てんきDAW　大阪市西区</div>
+      <h1><span>十二月四日、金曜。</span><br><span>晴れ間の多い、北西の風。</span></h1>
+    </div>
+    <button class="play" id="play" aria-pressed="false" aria-label="今日の曲を聴く">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" id="icon"><path d="M5 3l12 7-12 7z"/></svg><span id="pl">聴く</span>
+    </button>
+  </div>
+  <p class="now" id="now" aria-live="polite">夜明けの場面。<b>雲量4割</b>なので、パッドは2声だけで隙間を残しています。</p>
+  <div>
+    <div class="axis" id="axis"><span style="left:0">6:49 日の出</span><span class="mid" style="left:30%">9:48</span><span class="mid" style="left:50%">11:48</span><span class="mid" style="left:70%">13:47</span><span style="left:100%">日の入 16:47</span></div>
+    <dl id="dl">
+      <div data-k="0"><dt>気温 11.2℃</dt><dd>テンポ 84<small>寒いほどゆっくり</small></dd></div>
+      <div data-k="1"><dt>気圧 1021hPa</dt><dd>ニ長調<small>高いほど明るい調</small></dd></div>
+      <div data-k="2"><dt>湿度 58%</dt><dd>残響 0.46<small>湿るほどにじむ</small></dd></div>
+      <div data-k="3" class="active"><dt>雲量 4/10</dt><dd>パッド 2声<small>曇るほど厚い</small></dd></div>
+      <div data-k="4"><dt>北西の風 3.1m/s</dt><dd>揺れ 0.8Hz<small>強いほど揺れる</small></dd></div>
+      <div data-k="5"><dt>降水 0mm</dt><dd>雨粒 なし<small>降るほど増える</small></dd></div>
+      <div data-k="6"><dt>日付 12/4</dt><dd>種 20261204<small>同じ日は同じ曲</small></dd></div>
+    </dl>
+  </div>
+</div>
+<script>
+  // 時刻ごとの空の色（日の出→正午→日の入）。実装時は太陽高度と雲量から計算する
+  const stops=[[0,'#E9A98B'],[.12,'#B9C3CF'],[.35,'#86AACB'],[.55,'#6E9AC4'],[.8,'#8FA6BE'],[.9,'#D9A273'],[1,'#7E6E78']];
+  const cv=document.getElementById('sky'),cx=cv.getContext('2d');
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let W,H,parts=[],clouds=[];
+  function size(){
+    W=cv.width=innerWidth*devicePixelRatio;H=cv.height=innerHeight*devicePixelRatio;
+    parts=Array.from({length:Math.round(W*H/9000)},()=>({x:Math.random()*W,y:Math.random()*H,a:Math.random()*80}));
+    let s=1204;const rnd=()=>(s=(s*16807)%2147483647)/2147483647; // 日付を種にした乱数
+    clouds=Array.from({length:7},()=>({x:rnd()*W,y:H*(.08+rnd()*.45),r:W*(.08+rnd()*.12)}));
+  }
+  size();addEventListener('resize',size);
+  // 北西の風 → 南東へ流れる。風速3.1m/s → ゆっくり
+  const wind={x:Math.cos(Math.PI/4),y:Math.sin(Math.PI/4)},speed=.55*devicePixelRatio;
+  function draw(){
+    const g=cx.createLinearGradient(0,0,W,0);stops.forEach(([o,c])=>g.addColorStop(o,c));
+    cx.fillStyle=g;cx.fillRect(0,0,W,H);
+    const v=cx.createLinearGradient(0,0,0,H);v.addColorStop(0,'#FFFFFF00');v.addColorStop(1,'#17202B40');
+    cx.fillStyle=v;cx.fillRect(0,0,W,H);
+    for(const c of clouds){
+      const rg=cx.createRadialGradient(c.x,c.y,0,c.x,c.y,c.r);rg.addColorStop(0,'#FFFFFF38');rg.addColorStop(1,'#FFFFFF00');
+      cx.fillStyle=rg;cx.beginPath();cx.ellipse(c.x,c.y,c.r*1.6,c.r*.55,0,0,7);cx.fill();
+      if(!reduce){c.x+=wind.x*.15;if(c.x-c.r*1.6>W)c.x=-c.r*1.6}
+    }
+    cx.strokeStyle='#FFFFFF66';cx.lineWidth=1.2*devicePixelRatio;cx.beginPath();
+    for(const p of parts){
+      const wob=Math.sin((p.y+p.a)*.01)*.4;
+      const dx=(wind.x+wob*.3)*speed*8,dy=(wind.y-wob*.3)*speed*8;
+      cx.moveTo(p.x,p.y);cx.lineTo(p.x+dx,p.y+dy);
+      if(!reduce){p.x+=dx*.25;p.y+=dy*.25;if(--p.a<0||p.x>W||p.y>H){p.x=Math.random()*W;p.y=Math.random()*H*.6-H*.1;p.a=80}}
+    }
+    cx.stroke();
+    if(!reduce)requestAnimationFrame(draw);
+  }
+  draw();
+  // 再生位置と「今鳴っていること」
+  const lines=[
+    [0,'夜明けの場面。<b>雲量4割</b>なので、パッドは2声だけで隙間を残しています。',3],
+    [.2,'午前。<b>気温11.2℃</b>で、テンポは少し落ち着いた84。',0],
+    [.45,'正午。<b>気圧1021hPa</b>の高気圧なので、ニ長調で明るく。',1],
+    [.65,'午後。<b>湿度58%</b>、残響はやや深めに音がにじみます。',2],
+    [.85,'夕暮れ。<b>北西の風3.1m/s</b>が、和音をゆっくり揺らします。',4],
+  ];
+  const ph=document.getElementById('ph'),now=document.getElementById('now'),btn=document.getElementById('play');
+  let playing=false,t0=0,last=-1;
+  function step(t){
+    if(!playing)return;
+    const p=((t-t0)/30000)%1,pad=innerWidth<760?18:32;
+    ph.style.left=(pad+p*(innerWidth-pad*2))+'px';
+    let i=lines.findLastIndex(l=>p>=l[0]);
+    if(i!==last){last=i;now.innerHTML=lines[i][1];
+      document.querySelectorAll('#dl div').forEach(d=>d.classList.toggle('active',+d.dataset.k===lines[i][2]));}
+    requestAnimationFrame(step);
+  }
+  btn.onclick=()=>{
+    playing=!playing;btn.setAttribute('aria-pressed',playing);
+    document.getElementById('pl').textContent=playing?'止める':'聴く';
+    document.getElementById('icon').innerHTML=playing?'<rect x="4" y="4" width="12" height="12"/>':'<path d="M5 3l12 7-12 7z"/>';
+    if(playing){t0=performance.now();requestAnimationFrame(step)}
+  };
+</script>
+</body>
+</html>
