@@ -118,7 +118,8 @@ h1 .err { white-space: normal; overflow-wrap: anywhere; font-size: 0.5em; displa
   width: 1px;
   background: rgba(255, 255, 255, 0.8);
   pointer-events: none;
-  will-change: transform;
+  will-change: transform, opacity;
+  transform-origin: center;
 }
 
 dl {

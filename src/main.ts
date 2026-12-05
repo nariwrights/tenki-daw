@@ -66,7 +66,9 @@ function render(o: Observation, p: MusicParams) {
   el.now.textContent = `再生すると、今日の観測から作った約${p.seconds}秒の曲がくり返し流れます。`;
 }
 
+let currentSection = 0;
 function showSection(i: number) {
+  currentSection = i;
   if (!obs || !params) return;
   const line = sectionLine(i, obs, params);
   el.now.innerHTML = line.html;
@@ -85,13 +87,67 @@ function setPlaying(on: boolean) {
   if (!on) el.rows.querySelectorAll('.active').forEach((d) => d.classList.remove('active'));
 }
 
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let startedAt = 0;
+let silentSince = 0;
+let warned = false;
+let lastClock = { t: -1, at: 0 };
+
+/** 音の出口が実際に動いているか（止まると測定器は直前の値を返し続けるので、内部時計で確かめる） */
+function audioAlive(): boolean {
+  const ctx = Tone.getContext();
+  const now = performance.now();
+  if (ctx.currentTime !== lastClock.t) lastClock = { t: ctx.currentTime, at: now };
+  return ctx.state === 'running' && now - lastClock.at < 500;
+}
+
 function trackPlayhead() {
   if (!playing) return;
   const pad = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--pad')) || 32;
   const x = pad + engine.progress() * (innerWidth - pad * 2);
-  el.playhead.style.transform = `translateX(${x}px)`;
+  // 実際に出ている音の大きさで、再生位置の線の太さが変わる（音が出ていれば拍に合わせて脈打つ）
+  const level = audioAlive() ? engine.level() : 0;
+  const w = reduceMotion.matches ? 1 : 1 + Math.min(level * 2.2, 1) * 3;
+  el.playhead.style.transform = `translateX(${x}px) scaleX(${w.toFixed(2)})`;
+  el.playhead.style.opacity = String(0.55 + Math.min(level * 2, 1) * 0.45);
+  watchSilence(level);
   requestAnimationFrame(trackPlayhead);
 }
+
+// 再生中なのに出力が3秒以上ゼロのままなら、確認のお願いを一文の場所に出す
+function watchSilence(level: number) {
+  const now = performance.now();
+  if (level > 0.001) {
+    silentSince = 0;
+    if (warned) {
+      warned = false;
+      showSection(currentSection);
+    }
+    return;
+  }
+  if (now - startedAt < 2000) return;
+  if (!silentSince) silentSince = now;
+  if (!warned && now - silentSince > 3000) {
+    warned = true;
+    void resumeAudio();
+    el.now.textContent = '音が出ていないようです。端末の音量と消音モードを確かめて、もう一度「聴く」を押してください。';
+  }
+}
+
+/** 止まっている音の出口（AudioContext）を動かし直す。タブ切り替えや着信で止まることがある */
+async function resumeAudio() {
+  const ctx = Tone.getContext();
+  if (ctx.state !== 'running') {
+    try {
+      await ctx.resume();
+    } catch {
+      /* 再開できなくても次のタップで再挑戦する */
+    }
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && playing) void resumeAudio();
+});
 
 el.play.addEventListener('click', async () => {
   if (!params) return;
@@ -100,8 +156,12 @@ el.play.addEventListener('click', async () => {
     setPlaying(false);
     return;
   }
-  // ブラウザは操作なしで音を出せないので、このタップで音の準備を始める
+  // iPhone の Safari：消音スイッチがオンでも、音楽再生として鳴らせるようにする（対応ブラウザのみ）
+  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (session) session.type = 'playback';
+  // ブラウザは操作なしで音を出せないので、このタップで音の出口を開ける（await より前に呼ぶ）
   await Tone.start();
+  await resumeAudio();
   if (!built) {
     el.play.disabled = true;
     el.playLabel.textContent = '準備中';
@@ -110,6 +170,9 @@ el.play.addEventListener('click', async () => {
     el.play.disabled = false;
   }
   engine.start();
+  startedAt = performance.now();
+  silentSince = 0;
+  warned = false;
   setPlaying(true);
   requestAnimationFrame(trackPlayhead);
 });

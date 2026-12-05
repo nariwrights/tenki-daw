@@ -104,9 +104,28 @@ const t0 = Date.now();
 const samples = [];
 while (Date.now() - t0 < seconds * 1000) {
   await page.waitForTimeout(250);
-  const s = await page.evaluate(() => window.__sample?.());
+  const s = await page.evaluate(() => {
+    const r = window.__sample?.();
+    const m = /scaleX\(([\d.]+)\)/.exec(document.querySelector('#playhead')?.style.transform ?? '');
+    return r && { ...r, line: m ? Number(m[1]) : null };
+  });
   if (s) samples.push({ ...s, sec: (Date.now() - t0) / 1000 });
 }
+// 止める → 3秒後は静か → もう一度聴く → また音が出る、を確かめる
+const avgOf = async (ms) => {
+  const v = [];
+  const t = Date.now();
+  while (Date.now() - t < ms) {
+    await page.waitForTimeout(200);
+    v.push(await page.evaluate(() => window.__sample?.().rms));
+  }
+  return Math.max(...v);
+};
+await page.click('#play');
+await page.waitForTimeout(3500);
+const afterStop = await avgOf(1500);
+await page.click('#play');
+const afterReplay = await avgOf(4000);
 const ui = await page.evaluate(() => ({
   label: document.querySelector('#playLabel')?.textContent,
   now: document.querySelector('#now')?.textContent,
@@ -141,5 +160,8 @@ const first = samples.filter((s) => s.sec < 10);
 const firstLin = first.map((s) => (Number.isFinite(s.rms) ? 10 ** (s.rms / 20) : 0));
 const firstAvg = 20 * Math.log10(Math.sqrt(firstLin.reduce((a, v) => a + v * v, 0) / (firstLin.length || 1)) || 1e-9);
 console.log(`押してから最初の10秒の平均: ${firstAvg.toFixed(1)} dBFS`);
+const lines = samples.map((s) => s.line).filter((v) => v != null);
+console.log(`再生位置の線の太さ（音に連動）: 最小 ${Math.min(...lines).toFixed(2)} 〜 最大 ${Math.max(...lines).toFixed(2)} 倍`);
+console.log(`止めて3.5秒後の最大: ${afterStop.toFixed(1)} dBFS ／ もう一度聴いた直後4秒の最大: ${afterReplay.toFixed(1)} dBFS`);
 console.log(`画面：ボタン「${ui.label}」 aria-pressed=${ui.pressed}`);
 console.log(`画面：一文「${ui.now}」`);
