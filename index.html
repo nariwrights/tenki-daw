@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#7D8C9E" />
+  <title>てんきDAW</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <canvas id="sky" aria-hidden="true"></canvas>
+  <div class="playhead" id="playhead" hidden></div>
+  <div class="ui">
+    <header class="head">
+      <div class="head-text">
+        <p class="place"><span>てんきDAW</span><span id="place"></span><span id="obsTime"></span></p>
+        <h1 id="headline"><span>観測データを読み込んでいます。</span></h1>
+      </div>
+      <button class="play" id="play" type="button" aria-pressed="false" disabled>
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" id="playIcon"><path d="M5 3l12 7-12 7z" /></svg>
+        <span id="playLabel">準備中</span>
+      </button>
+    </header>
+
+    <p class="now" id="now" aria-live="polite"></p>
+
+    <section class="bottom" aria-label="今日の観測と音の対応">
+      <div class="axis" id="axis"></div>
+      <dl id="rows"></dl>
+      <p class="credit">天気データ <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a></p>
+    </section>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
