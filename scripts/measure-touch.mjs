@@ -153,9 +153,8 @@ const mel = vp('melody', ['song-a', 'song+tap', 'song-b', 'song+wind', 'wind-set
 const chi = vp('chime', ['song+tap']);
 const arp = vp('arp', ['song+wind']);
 console.log(`楽器ごと（よく鳴っている瞬間）：メロディ ${fmt(mel)} ／ チャイム ${fmt(chi)} ／ アルペジオ ${fmt(arp)}`);
-check('チャイムはメロディと -4〜+4 dB（曲の中で聞こえ、出しゃばらない）', Math.abs(chi - mel) <= 4, `${(chi - mel).toFixed(1)} dB`);
-check('アルペジオはメロディより 0〜8 dB 控えめ（伴奏として聞こえる）', mel - arp >= 0 && mel - arp <= 8, `${(arp - mel).toFixed(1)} dB`);
-
+check('チャイムはメロディと同じか少し上（0〜+4 dB）', chi - mel >= 0 && chi - mel <= 4, `${(chi - mel).toFixed(1)} dB`);
+check('風が強いあいだのアルペジオはメロディと -3〜+3 dB（増えたと分かる）', Math.abs(arp - mel) <= 3, `${(arp - mel).toFixed(1)} dB`);
 console.log('\n--- 拍と音階 ---');
 const q = chimeCheck.filter((c) => c.q);
 console.log(`再生中のタップ ${q.length} 回：16分音符の頭からのずれ 最大 ${Math.max(...q.map((c) => c.off))} tick（0 なら拍ぴったり）`);

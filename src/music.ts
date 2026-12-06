@@ -12,8 +12,9 @@ const MASTER_GAIN_DB = 4.7; // 嵐の天気でも瞬間最大に余裕を残す�
 const LIMIT_DB = -1.5;
 
 /** チャイムとアルペジオの音量（dB）。scripts/measure-touch.mjs で本編と比べて合わせる */
-const CHIME_DB = -3;
-const ARP_DB = -16;
+// 触った音は主旋律と同じか少し上に聞こえるように（主旋律を柔らかくした分、存在感を戻した）
+const CHIME_DB = 0;
+const ARP_DB = -12;
 
 const mod = (a: number, n: number) => ((a % n) + n) % n;
 
@@ -155,7 +156,8 @@ export class Engine {
       modulationIndex: 2.5,
       oscillator: { type: 'sine' },
       modulation: { type: 'sine' },
-      envelope: { attack: 0.008, decay: 1.6, sustain: 0, release: 1.4 },
+      // 立ち上がりは 4ms：音色は丸いまま、輪郭だけはっきりさせる
+      envelope: { attack: 0.004, decay: 1.6, sustain: 0, release: 1.4 },
       modulationEnvelope: { attack: 0.005, decay: 0.25, sustain: 0, release: 0.4 },
       volume: CHIME_DB,
     }).connect(echo);
@@ -163,7 +165,7 @@ export class Engine {
     // なぞった風のアルペジオ：やわらかくはじく音
     const arpSynth = out(new Tone.Synth({
       oscillator: { type: 'sine' },
-      envelope: { attack: 0.012, decay: 0.24, sustain: 0, release: 0.3 },
+      envelope: { attack: 0.008, decay: 0.26, sustain: 0, release: 0.3 },
       volume: ARP_DB,
     }), 'arp');
 
@@ -235,9 +237,10 @@ export class Engine {
       }
       // なぞった風：強いほど16分音符ごとにアルペジオが鳴りやすく、少し大きくなる
       const g = this.gust?.value() ?? 0;
-      if (g > 0.04 && Math.random() < 0.25 + g * 0.75) {
+      // 空の粒子は風の強さに比例して増える（sky.ts）。音も同じく、風の強さに比例して鳴る確率と強さが増す
+      if (g > 0.04 && Math.random() < Math.min(1, g * 1.2)) {
         const deg = arpDegree(chordAtStep(p, step), this.arpIndex++, this.gust!.dir);
-        arpSynth.triggerAttackRelease(freq(degreeToMidi(p, deg, 5)), '16n', time, 0.35 + g * 0.5);
+        arpSynth.triggerAttackRelease(freq(degreeToMidi(p, deg, 5)), '16n', time, 0.3 + g * 0.7);
         this.arpCount++;
       }
     }, '16n');
