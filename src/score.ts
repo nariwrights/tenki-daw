@@ -2,12 +2,18 @@
 // 日付を種にした乱数で最初に全部決めておく → 同じ日は同じ曲になる。
 import { MusicParams, degreeToMidi, seededRandom } from './mapping';
 
-export type Track = 'pad' | 'bass' | 'melody' | 'rain' | 'kick' | 'hat';
+export type Track = 'pad' | 'bass' | 'melody' | 'rain' | 'kick' | 'hat' | 'snare';
 export interface NoteEvent {
   track: Track;
   midi: number[];
   dur: string;
   vel: number;
+  /** 以下は編曲（arrange.ts）で使う。len：長さを16分音符いくつ分かで（dur より優先。テンポが変わっても譜面どおり） */
+  len?: number;
+  /** グルーヴ：拍からどれだけ後ろへずらすか（16分音符の何割ぶん） */
+  shift?: number;
+  /** ハイハットの連打：その16分音符を何回に割るか */
+  roll?: number;
 }
 
 // 場面ごとに鳴る楽器と、メロディの密度（8分音符ごとに鳴る確率）

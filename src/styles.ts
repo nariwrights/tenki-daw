@@ -55,7 +55,12 @@ export interface Style {
   echo: number;
   /** パッドのフィルターの下限（Hz） */
   padFilterHz: number;
+  /** 鳴らす前に楽譜そのものを編曲するか（arrange.ts）。true のスタイルは主旋律・ベース・和音・ドラムを編曲した譜面で鳴らす */
+  arranged: boolean;
+  /** キックが鳴るたびに曲全体を少しだけ沈ませる量（0〜1）。音がうねる（ダッキング） */
+  duck: number;
   /** 音色のセット（Tone.js の set() にそのまま渡す） */
+  melodySynth: Record<string, unknown>;
   pad: Record<string, unknown>;
   bassSynth: Record<string, unknown>;
   kick: Record<string, unknown>;
@@ -110,7 +115,9 @@ const BASS_STANDARD = { oscillator: { type: 'square' }, portamento: 0, envelope:
 const KICK_STANDARD = { pitchDecay: 0.06, octaves: 4, envelope: { decay: 0.4 }, volume: -10 };
 const SNARE_STANDARD = { noiseDb: -15, bodyDb: -16, decay: 0.16 };
 // 味付けを足さないときの値（スタンダードとテクノ）
-const PLAIN = { colourRolloff: -12 as const, wobble: 0, wobbleHz: 0.55, wobbleDepth: 0.12, drive: 0, vinyl: 0, detune: 0, snare: SNARE_STANDARD, hatDb: -22, hatHz: 3200, padExt: [] };
+// 主旋律の音色（エンベロープ）。スタンダードの柔らかい歌い方
+const MELODY_STANDARD = { envelope: { attack: 0.06, decay: 0.8, sustain: 0.35, release: 1.4 } };
+const PLAIN = { colourRolloff: -12 as const, wobble: 0, wobbleHz: 0.55, wobbleDepth: 0.12, drive: 0, vinyl: 0, detune: 0, snare: SNARE_STANDARD, hatDb: -22, hatHz: 3200, padExt: [], arranged: false, duck: 0, melodySynth: MELODY_STANDARD };
 
 export const STYLES: Record<StyleId, Style> = {
   standard: {
@@ -138,6 +145,9 @@ export const STYLES: Record<StyleId, Style> = {
     colourHz: 6000, colourRolloff: -12, echo: 0.22, padFilterHz: 420,
     wobble: 0, wobbleHz: 0.55, wobbleDepth: 0.12, drive: 0.25, vinyl: 0, detune: 0,
     snare: { noiseDb: -11, bodyDb: -15, decay: 0.15 }, hatDb: -19, hatHz: 2600, padExt: [],
+    arranged: true, duck: 0,
+    // まばらなプラック：短くはじいてすぐ消える。立ち上がりは 12ms（角を立てすぎない）
+    melodySynth: { envelope: { attack: 0.012, decay: 0.35, sustain: 0, release: 0.5 } },
     pad: { oscillator: { type: 'fatsine', count: 2, spread: 10 }, envelope: { attack: 0.01, decay: 0.6, sustain: 0.15, release: 0.8 }, volume: -17 },
     // 808：正弦波に近い三角波＋軽い歪みで、小さなスピーカーでも音程が分かる。長く伸ばし、次の音へすべる
     bassSynth: { oscillator: { type: 'triangle' }, portamento: 0.07, envelope: { attack: 0.005, decay: 1.4, sustain: 0.55, release: 0.6 }, filterEnvelope: { baseFrequency: 260, octaves: 0.5, decay: 0.3 }, volume: -5 },
@@ -153,6 +163,9 @@ export const STYLES: Record<StyleId, Style> = {
     colourHz: 3200, colourRolloff: -12, echo: 0.16, padFilterHz: 520,
     wobble: 1, wobbleHz: 0.4, wobbleDepth: 0.3, drive: 0.15, vinyl: 0.45, detune: 5,
     snare: { noiseDb: -19, bodyDb: -13, decay: 0.07 }, hatDb: -24, hatHz: 2800, padExt: [6, 8],
+    arranged: true, duck: 0.16,
+    // コードメロディの一番上の声：エレピのように、はじいてからゆっくり減る
+    melodySynth: { envelope: { attack: 0.02, decay: 1.4, sustain: 0.2, release: 1.2 } },
     // エレピ寄りの和音：立ち上がりは速く、ゆっくり減衰する。声の広がりは小さく
     pad: { oscillator: { type: 'fatsine', count: 2, spread: 6 }, envelope: { attack: 0.015, decay: 1.8, sustain: 0.35, release: 2 }, volume: -10 },
     bassSynth: { oscillator: { type: 'triangle' }, portamento: 0, envelope: { attack: 0.03, decay: 0.6, sustain: 0.6, release: 0.6 }, filterEnvelope: { baseFrequency: 150, octaves: 1, decay: 0.4 }, volume: -11 },
