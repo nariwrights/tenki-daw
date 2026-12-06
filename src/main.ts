@@ -37,6 +37,20 @@ const engine = new Engine(gust);
 const soloParam = new URLSearchParams(location.search).get('solo');
 if (soloParam) engine.solo(soloParam);
 sky.beat = () => engine.beatPhase();
+// 空のピアノロール：再生位置の線の場所から、いま鳴らしている譜面を流す
+sky.roll = {
+  x: () => (playing ? playheadX() : null),
+  notes: (back, ahead) => engine.rollNotes(back, ahead),
+  // 縦の範囲：見出し（ジャンル名の行まで）の下〜一文の上。一文に重ねて読みにくくしないよう、空いている所だけ使う。
+  // 狭い画面で空きが少ないときも最低 48px（細い帯の譜面になる。一文にはほとんどかからない）
+  band: () => {
+    const top = document.querySelector('.head')!.getBoundingClientRect().bottom + 12;
+    const r = document.createRange();
+    r.selectNodeContents(el.now);
+    const textTop = el.now.textContent ? r.getBoundingClientRect().top : el.now.getBoundingClientRect().bottom;
+    return { top, bottom: Math.max(textTop - 12, top + 48) };
+  },
+};
 let obs: Observation | null = null;
 let params: MusicParams | null = null;
 let built = false;
@@ -90,7 +104,7 @@ function showSection(i: number) {
   el.axis.setAttribute('aria-valuetext', SECTION_NAMES[i] ?? '');
   // 風を起こしている間は風の一文を優先し、収まったら場面の一文に戻す
   if (!obs || !params || gustShown) return;
-  showLine(sectionLine(i, obs, params));
+  showLine(sectionLine(i, obs, params, engine.style));
 }
 engine.onSection = showSection;
 
@@ -268,11 +282,15 @@ function audioAlive(): boolean {
   return ctx.state === 'running' && now - lastClock.at < 500;
 }
 
+/** 再生位置の線の横位置（CSS px）。時間軸をなぞっている間は指の位置（実際の移動は次の拍の頭） */
+function playheadX(): number {
+  const pad = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--pad')) || 32;
+  return pad + (scrubF ?? engine.progress()) * (innerWidth - pad * 2);
+}
+
 function trackPlayhead() {
   if (!playing) return;
-  const pad = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--pad')) || 32;
-  // 時間軸をなぞっている間は、指の位置に線を置く（実際の移動は次の拍の頭）
-  const x = pad + (scrubF ?? engine.progress()) * (innerWidth - pad * 2);
+  const x = playheadX();
   // 実際に出ている音の大きさで、再生位置の線の太さが変わる（音が出ていれば拍に合わせて脈打つ）
   const level = audioAlive() ? engine.level() : 0;
   const w = reduceMotion.matches ? 1 : 1 + Math.min(level * 2.2, 1) * 3;

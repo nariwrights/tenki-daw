@@ -70,11 +70,14 @@ describe('編曲：その日の芯は残す', () => {
     for (const id of ['hiphop', 'lofi'] as const) expect(JSON.stringify(arrange(compose(p), p, id))).toBe(JSON.stringify(arrange(compose(p), p, id)));
   });
 
-  it('スタンダードとテクノは元の楽譜のまま', () => {
+  it('スタンダードは元の楽譜のまま。テクノは和音（パッド）をそのまま残し、四つ打ちとくり返しのフレーズに置き換える', () => {
     const p = days[0];
     const src = compose(p);
     expect(arrange(src, p, 'standard')).toBe(src);
-    expect(arrange(src, p, 'techno')).toBe(src);
+    const te = arrange(src, p, 'techno');
+    expect(JSON.stringify(notes(te, 'pad'))).toBe(JSON.stringify(notes(src, 'pad')));
+    for (let i = 0; i < te.length; i += 4) expect(te[i].some((e) => e.track === 'kick')).toBe(true);
+    for (const { e } of notes(te, 'melody')) expect(hz(e.midi[0])).toBeLessThan(2000);
   });
 });
 

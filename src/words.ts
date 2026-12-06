@@ -83,7 +83,7 @@ export function rows(o: Observation, p: MusicParams, s: Style = STYLES.standard)
 }
 
 /** 場面ごとに「今鳴っていること」を1文で。どのデータの話かも返す */
-export function sectionLine(i: number, o: Observation, p: MusicParams): { html: string; key: DataKey } {
+export function sectionLine(i: number, o: Observation, p: MusicParams, s: Style = STYLES.standard): { html: string; key: DataKey } {
   const t = o.temperature.toFixed(1);
   switch (i) {
     case 0: {
@@ -94,8 +94,11 @@ export function sectionLine(i: number, o: Observation, p: MusicParams): { html: 
       };
     }
     case 1: {
-      const feel = p.tempo < 80 ? 'ゆっくりめの' : p.tempo < 98 ? '落ち着いた' : '軽快な';
-      return { key: 'temperature', html: `午前。<b>気温${t}℃</b>で、テンポは${feel}${p.tempo}。` };
+      // 実際に鳴っているテンポ（スタイルの倍率込み）で言う
+      const tempo = styledTempo(p, s);
+      const feel = tempo < 80 ? 'ゆっくりめの' : tempo < 98 ? '落ち着いた' : '軽快な';
+      const via = s.tempoMul === 1 ? '' : `（${s.name}で×${s.tempoMul}）`;
+      return { key: 'temperature', html: `午前。<b>気温${t}℃</b>で、テンポは${feel}${tempo}${via}。` };
     }
     case 2: {
       const feel = p.mode === 'major' ? '明るく' : p.mode === 'minor' ? '少し翳らせて' : '明るさを半分に';

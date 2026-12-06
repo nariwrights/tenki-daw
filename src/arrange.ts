@@ -11,16 +11,18 @@
 // 和音の音・ローファイで主旋律の下に重ねる音は、どれも主旋律より低いか、オクターブ4の範囲（2kHz 未満）に収める。
 import { degreeToMidi, type MusicParams } from './mapping';
 import type { NoteEvent } from './score';
-import { STYLES, type DrumHit, type StyleId } from './styles';
+import { STYLES, bassHit, motifNote, type DrumHit, type StyleId } from './styles';
 
 type P = Pick<MusicParams, 'rootPc' | 'mode' | 'progression' | 'barsPerSection'>;
 
 const SECTIONS = 5;
 
-/** スタイルに合わせて楽譜を編曲する。スタンダードとテクノは元の楽譜のまま（味付け層だけで変える） */
+/** スタイルに合わせて楽譜を編曲する。スタンダードは元の楽譜のまま。
+ *  鳴らす音はすべてここで先に決まるので、空に描く譜面（ピアノロール）も同じものを読む */
 export function arrange(score: NoteEvent[][], p: P, id: StyleId): NoteEvent[][] {
   if (id === 'hiphop') return arrangeBars(score, p, trapBar);
   if (id === 'lofi') return arrangeBars(score, p, lofiBar);
+  if (id === 'techno') return arrangeBars(score, p, technoBar);
   return score;
 }
 
@@ -68,6 +70,23 @@ function arrangeBars(score: NoteEvent[][], p: P, fn: (b: Bar, p: P) => void): No
   return out;
 }
 
+// ---------------------------------------------------------------------------------------------
+// テクノ：和音（パッド）は天気の楽譜のまま。主旋律は同じ形をくり返す短いフレーズに、ベースは裏打ちの8分に、
+// ドラムは四つ打ちに置き換える（跳ねはなし）
+// ---------------------------------------------------------------------------------------------
+function technoBar(b: Bar, p: P) {
+  const drums = STYLES.techno.drums;
+  if (drums === 'score') return;
+  b.src.forEach((evs, s) => evs.forEach((e) => e.track === 'pad' && b.out(s, e)));
+  for (let s = 0; s < 16; s++) {
+    for (const h of drums(b.section, s, b.bar)) b.out(s, drumEvent(h, 0));
+    const m = motifNote(p, b.chord, s);
+    if (m !== null) b.out(s, { track: 'melody', midi: [m], dur: '16n', vel: s === 0 ? 0.7 : 0.55 });
+    const bh = bassHit('offbeat', b.section, s, b.chord);
+    if (bh) b.out(s, { track: 'bass', midi: [degreeToMidi(p, bh.deg, 2)], dur: bh.dur, vel: bh.vel });
+  }
+}
+
 const drumEvent = (h: DrumHit, shift: number): NoteEvent => ({ track: h.kind, midi: [0], dur: '16n', vel: h.vel, shift, ...(h.roll ? { roll: h.roll } : {}) });
 
 // ---------------------------------------------------------------------------------------------
@@ -110,7 +129,8 @@ function trapBar(b: Bar, p: P) {
   const picks = b.section === 0 || b.melody.length === 1 ? [b.melody[0]] : [b.melody[0], b.melody[b.melody.length - 1]];
   picks.forEach((m, i) => {
     const s = slots[i];
-    b.out(s, { track: 'melody', midi: m.e.midi, dur: '16n', len: 1, vel: 0.75, shift: trapGroove(s) });
+    // まばらで短いぶん、1音は少し強く（触った音とメロディの釣り合いを保つ）
+    b.out(s, { track: 'melody', midi: m.e.midi, dur: '16n', len: 1, vel: 0.85, shift: trapGroove(s) });
     // 装飾：2小節目は同じ音をすぐ後ろで小さく弾き直す（ピコッと弾む）
     if (b4 === 1 && i === picks.length - 1 && s < 15) b.out(s + 1, { track: 'melody', midi: m.e.midi, dur: '16n', len: 0.6, vel: 0.42, shift: trapGroove(s + 1) });
   });

@@ -18,17 +18,6 @@ describe('スタイル共通の規律', () => {
         }
   });
 
-  it('和音に足す音（ローファイの7度・9度）も 250Hz〜4.5kHz に収まる', () => {
-    for (const id of STYLE_ORDER)
-      for (const x of STYLES[id].padExt)
-        for (const k of keys)
-          for (let chord = 0; chord < 7; chord++) {
-            const f = hz(degreeToMidi(k, chord + x, 4));
-            expect(f).toBeGreaterThanOrEqual(250);
-            expect(f).toBeLessThan(4500);
-          }
-  });
-
   it('ベースのパターン（808 を含む）は 60Hz 以上・500Hz 未満', () => {
     for (const kind of ['offbeat', '808'] as const)
       for (const k of keys)

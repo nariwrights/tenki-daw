@@ -20,18 +20,9 @@ export interface Style {
   desc: string;
   /** 天気から決めたテンポに掛ける倍率 */
   tempoMul: number;
-  /** 裏の8分（各拍の3つ目の16分音符）を、16分音符の何割ぶん遅らせるか（跳ねる感じ） */
-  swing: number;
-  /** 主旋律：楽譜どおり／テクノの反復フレーズ */
-  melody: 'score' | 'motif';
-  /** 楽譜の主旋律のうち鳴らす割合（すき間を作る。同じ日なら同じ音が残る） */
-  melodyKeep: number;
+  // 譜面（主旋律のフレーズ・ベースライン・和音の響き・ドラム・跳ね）は arrange.ts が決める。ここは音色と効果
   /** 主旋律の音量（dB）。触った音の存在感（主旋律と同じか少し上）を保つため、上げる方向には使わない */
   melodyDb: number;
-  /** ベース：楽譜どおり／裏打ちの8分（テクノ）／長く伸びてすべる 808（ヒップホップ） */
-  bass: 'score' | 'offbeat' | '808';
-  /** 和音に足す音（根音から数えた段。6＝7度、8＝9度）。ローファイの都会的なジャズの響き */
-  padExt: number[];
   /** 曲の層だけにかけるこもらせフィルター（Hz）。触った音にはかけない */
   colourHz: number;
   /** こもらせフィルターの傾き（-24 は急にこもる） */
@@ -55,8 +46,6 @@ export interface Style {
   echo: number;
   /** パッドのフィルターの下限（Hz） */
   padFilterHz: number;
-  /** 鳴らす前に楽譜そのものを編曲するか（arrange.ts）。true のスタイルは主旋律・ベース・和音・ドラムを編曲した譜面で鳴らす */
-  arranged: boolean;
   /** キックが鳴るたびに曲全体を少しだけ沈ませる量（0〜1）。音がうねる（ダッキング） */
   duck: number;
   /** 音色のセット（Tone.js の set() にそのまま渡す） */
@@ -117,18 +106,18 @@ const SNARE_STANDARD = { noiseDb: -15, bodyDb: -16, decay: 0.16 };
 // 味付けを足さないときの値（スタンダードとテクノ）
 // 主旋律の音色（エンベロープ）。スタンダードの柔らかい歌い方
 const MELODY_STANDARD = { envelope: { attack: 0.06, decay: 0.8, sustain: 0.35, release: 1.4 } };
-const PLAIN = { colourRolloff: -12 as const, wobble: 0, wobbleHz: 0.55, wobbleDepth: 0.12, drive: 0, vinyl: 0, detune: 0, snare: SNARE_STANDARD, hatDb: -22, hatHz: 3200, padExt: [], arranged: false, duck: 0, melodySynth: MELODY_STANDARD };
+const PLAIN = { colourRolloff: -12 as const, wobble: 0, wobbleHz: 0.55, wobbleDepth: 0.12, drive: 0, vinyl: 0, detune: 0, snare: SNARE_STANDARD, hatDb: -22, hatHz: 3200, duck: 0, melodySynth: MELODY_STANDARD };
 
 export const STYLES: Record<StyleId, Style> = {
   standard: {
     id: 'standard', name: 'スタンダード', desc: '天気の変換ルールそのままの音',
-    tempoMul: 1, swing: 0, melody: 'score', melodyKeep: 1, melodyDb: -2, bass: 'score',
+    tempoMul: 1, melodyDb: -2,
     colourHz: 18000, echo: 0, padFilterHz: 700, ...PLAIN,
     pad: PAD_STANDARD, bassSynth: BASS_STANDARD, kick: KICK_STANDARD, drums: 'score',
   },
   techno: {
     id: 'techno', name: 'テクノ', desc: '四つ打ちと、同じ形をくり返す短いフレーズ',
-    tempoMul: 1.25, swing: 0, melody: 'motif', melodyKeep: 1, melodyDb: -2, bass: 'offbeat',
+    tempoMul: 1.25, melodyDb: -2,
     colourHz: 9000, echo: 0.28, padFilterHz: 520, ...PLAIN,
     pad: { ...PAD_STANDARD, envelope: { attack: 0.02, decay: 0.35, sustain: 0.25, release: 0.7 }, volume: -13 },
     bassSynth: { ...BASS_STANDARD, envelope: { attack: 0.01, decay: 0.18, sustain: 0.2, release: 0.15 }, filterEnvelope: { baseFrequency: 150, octaves: 2.2, decay: 0.15 }, volume: -13 },
@@ -141,11 +130,10 @@ export const STYLES: Record<StyleId, Style> = {
   // 連打で増えるハイハットは高音をいつもより低く（2.6kHz）丸め、イヤホンで刺さらないようにする
   hiphop: {
     id: 'hiphop', name: 'ヒップホップ', desc: 'ハイハットの連打と、長く伸びてすべる808ベースのトラップ',
-    tempoMul: 1.08, swing: 0.14, melody: 'score', melodyKeep: 0.35, melodyDb: -2.5, bass: '808',
+    tempoMul: 1.08, melodyDb: -2,
     colourHz: 6000, colourRolloff: -12, echo: 0.22, padFilterHz: 420,
     wobble: 0, wobbleHz: 0.55, wobbleDepth: 0.12, drive: 0.25, vinyl: 0, detune: 0,
-    snare: { noiseDb: -11, bodyDb: -15, decay: 0.15 }, hatDb: -19, hatHz: 2600, padExt: [],
-    arranged: true, duck: 0,
+    snare: { noiseDb: -11, bodyDb: -15, decay: 0.15 }, hatDb: -19, hatHz: 2600, duck: 0,
     // まばらなプラック：短くはじいてすぐ消える。立ち上がりは 12ms（角を立てすぎない）
     melodySynth: { envelope: { attack: 0.012, decay: 0.35, sustain: 0, release: 0.5 } },
     pad: { oscillator: { type: 'fatsine', count: 2, spread: 10 }, envelope: { attack: 0.01, decay: 0.6, sustain: 0.15, release: 0.8 }, volume: -17 },
@@ -159,11 +147,10 @@ export const STYLES: Record<StyleId, Style> = {
   // テンポはゆったり、跳ねは気だるく。主旋律にこだまを薄く掛け、夜の街の奥行きを出す
   lofi: {
     id: 'lofi', name: 'ローファイ', desc: '都会の夜の、ジャズ寄りの和音とチルな質感',
-    tempoMul: 0.86, swing: 0.28, melody: 'score', melodyKeep: 0.55, melodyDb: -1.5, bass: 'score',
+    tempoMul: 0.86, melodyDb: -1.5,
     colourHz: 3200, colourRolloff: -12, echo: 0.16, padFilterHz: 520,
     wobble: 1, wobbleHz: 0.4, wobbleDepth: 0.3, drive: 0.15, vinyl: 0.45, detune: 5,
-    snare: { noiseDb: -19, bodyDb: -13, decay: 0.07 }, hatDb: -24, hatHz: 2800, padExt: [6, 8],
-    arranged: true, duck: 0.16,
+    snare: { noiseDb: -19, bodyDb: -13, decay: 0.07 }, hatDb: -24, hatHz: 2800, duck: 0.16,
     // コードメロディの一番上の声：エレピのように、はじいてからゆっくり減る
     melodySynth: { envelope: { attack: 0.02, decay: 1.4, sustain: 0.2, release: 1.2 } },
     // エレピ寄りの和音：立ち上がりは速く、ゆっくり減衰する。声の広がりは小さく
@@ -199,7 +186,7 @@ export function motifNote(p: Pick<MusicParams, 'rootPc' | 'mode'>, chord: number
 }
 
 /** ベースのパターン（その16分音符で鳴らす段・長さ・強さ。なければ null） */
-export function bassHit(kind: Style['bass'], section: number, stepInBar: number, chord: number, bar = 0): { deg: number; dur: string; vel: number } | null {
+export function bassHit(kind: 'offbeat' | '808', section: number, stepInBar: number, chord: number, bar = 0): { deg: number; dur: string; vel: number } | null {
   if (kind === 'offbeat') return section >= 1 && stepInBar % 4 === 2 ? { deg: chord, dur: '16n', vel: 0.7 } : null;
   // 808：キックと同じ位置で根音を長く伸ばす。跳ねる食い込み（7）ではオクターブ上へすべり上がって戻る（弾む遊び）。
   // 4小節目の終わりは5度へすべって、次の小節の頭へつなぐ

@@ -3,7 +3,7 @@ import * as Tone from 'tone';
 import { degreeToMidi, type MusicParams } from './mapping';
 import { arpDegree, chimeDegree, chordAtStep, compose, type NoteEvent, type Track } from './score';
 import type { Gust } from './gust';
-import { STYLES, STYLE_ORDER, bassHit, motifNote, stepHash, styledTempo, type Style, type StyleId } from './styles';
+import { STYLES, STYLE_ORDER, stepHash, styledTempo, type Style, type StyleId } from './styles';
 import { arrange } from './arrange';
 
 /**
@@ -32,6 +32,23 @@ export const MIX_TRACKS = [
   { id: 'rain', name: '雨粒', layers: ['rain'] },
 ] as const;
 export type MixId = (typeof MIX_TRACKS)[number]['id'];
+/** 楽譜の楽器 → ミキサーのトラック */
+const TRACK_OF: Record<Track, MixId> = { kick: 'drums', hat: 'drums', snare: 'drums', bass: 'bass', pad: 'pad', melody: 'melody', rain: 'rain' };
+/** 音の長さの書き方 → 16分音符いくつ分 */
+const DUR_STEPS: Record<string, number> = { '32n': 0.5, '16n': 1, '8n': 2, '8n.': 3, '4n': 4, '4n.': 6, '2n': 8, '1m': 16 };
+
+/** 空のピアノロールに描く音符 */
+export interface RollNote {
+  track: Track;
+  midi: number[];
+  /** 読み位置からの距離（16分音符いくつ分） */
+  x: number;
+  len: number;
+  vel: number;
+  roll: number;
+  /** ミキサーで聞こえる設定か */
+  on: boolean;
+}
 
 /** タップで鳴らしたチャイムの記録（点検用）：鳴った時刻の拍のずれと、音の高さ */
 export interface ChimeLog { time: number; tickOffset: number; midi: number; chord: number; quantized: boolean }
@@ -39,7 +56,8 @@ export interface ChimeLog { time: number; tickOffset: number; midi: number; chor
 export class Engine {
   private nodes: Tone.ToneAudioNode[] = [];
   private loop?: Tone.Loop;
-  private synths?: Record<Exclude<Track, 'snare'>, { trigger: (e: NoteEvent, time: number) => void }>;
+  /** スタイルごとに編曲した譜面（鳴らす音そのもの。空のピアノロールもこれを読む） */
+  private arranged?: Record<StyleId, NoteEvent[][]>;
   private pad?: Tone.PolySynth;
   private meter?: Tone.Meter;
   private chimeSynth?: Tone.PolySynth<Tone.FMSynth>;
@@ -258,14 +276,7 @@ export class Engine {
       };
     }
     const freq = (m: number) => Tone.Frequency(m, 'midi').toFrequency();
-    this.synths = {
-      pad: { trigger: (e, t) => pad.triggerAttackRelease(e.midi.map(freq), e.dur, t, e.vel) },
-      bass: { trigger: (e, t) => bass.triggerAttackRelease(freq(e.midi[0]), e.dur, t, e.vel) },
-      melody: { trigger: (e, t) => melody.triggerAttackRelease(freq(e.midi[0]), e.dur, t, e.vel) },
-      rain: { trigger: (e, t) => rain.triggerAttackRelease(freq(e.midi[0]), e.dur, t, e.vel) },
-      kick: { trigger: (e, t) => kick.triggerAttackRelease('A1', e.dur, t, e.vel) },
-      hat: { trigger: (e, t) => hat.triggerAttackRelease(e.dur, t, e.vel) },
-    };
+    this.arranged = arranged;
 
     const total = score.length;
     this.total = total;
@@ -318,87 +329,50 @@ export class Engine {
         this.pendingStyle = null;
       }
       const st = this.style;
-      const section = Math.floor(step / sectionLen);
       const chord = chordAtStep(p, step);
-      // 跳ね：裏の8分を少し遅らせる（編曲するスタイルは、音ごとのずらし量で全パートに付ける）
       const sixteenth = 15 / T.bpm.getValueAtTime(time);
-      const t = !st.arranged && sib % 4 === 2 && st.swing > 0 ? time + st.swing * sixteenth : time;
-      const bar = Math.floor(step / 16);
-      const hits = (n: number, at: number, vel: number) => {
-        // 連打（ロール）：16分音符の中を等分して、だんだん弱く。1打ごとの長さも短くする
-        for (let k = 0; k < n; k++) hat.triggerAttackRelease(n > 1 ? 0.03 : '16n', at + (k * sixteenth) / n, vel * (1 - k * 0.12));
-      };
-      const snareHit = (at: number, vel: number) => {
-        snareNoise.triggerAttackRelease('16n', at, vel);
-        snareBody.triggerAttackRelease('G2', '16n', at, vel);
-      };
 
-      if (st.arranged) {
-        // 編曲した譜面で鳴らす（ヒップホップ・ローファイ）
-        for (const e of arranged[st.id][step]) {
-          const at = time + (e.shift ?? 0) * sixteenth;
-          const dur = e.len ? e.len * sixteenth : e.dur;
-          switch (e.track) {
-            case 'kick':
-              kick.triggerAttackRelease('A1', '8n', at, e.vel);
-              // ダッキング：キックの直後に沈め、拍の長さほどかけて戻す
-              if (st.duck > 0) {
-                duck.gain.cancelScheduledValues(at);
-                duck.gain.setValueAtTime(1, at);
-                duck.gain.linearRampToValueAtTime(1 - st.duck, at + 0.04);
-                duck.gain.linearRampToValueAtTime(1, at + sixteenth * 3.5);
-              }
-              break;
-            case 'snare':
-              snareHit(at, e.vel);
-              break;
-            case 'hat':
-              hits(e.roll ?? 1, at, e.vel);
-              break;
-            case 'melody':
-              if (st.detune) melody.detune.setValueAtTime((stepHash(step + 7) * 2 - 1) * st.detune, at);
-              melody.triggerAttackRelease(freq(e.midi[0]), dur, at, e.vel);
-              break;
-            case 'bass':
-              bass.triggerAttackRelease(freq(e.midi[0]), dur, at, e.vel);
-              break;
-            case 'pad':
-              pad.triggerAttackRelease(e.midi.map(freq), dur, at, e.vel);
-              break;
-            default:
-              this.synths![e.track].trigger(e, at);
+      // そのスタイルで編曲した譜面を鳴らす（スタンダードは天気の楽譜そのまま。arrange.ts）。
+      // 跳ね（グルーヴ）は音ごとのずらし量 shift で、全パートに付いている
+      for (const e of arranged[st.id][step]) {
+        const at = time + (e.shift ?? 0) * sixteenth;
+        const dur = e.len ? e.len * sixteenth : e.dur;
+        switch (e.track) {
+          case 'kick':
+            kick.triggerAttackRelease('A1', '8n', at, e.vel);
+            // ダッキング：キックの直後に沈め、拍の長さほどかけて戻す
+            if (st.duck > 0) {
+              duck.gain.cancelScheduledValues(at);
+              duck.gain.setValueAtTime(1, at);
+              duck.gain.linearRampToValueAtTime(1 - st.duck, at + 0.04);
+              duck.gain.linearRampToValueAtTime(1, at + sixteenth * 3.5);
+            }
+            break;
+          case 'snare':
+            snareNoise.triggerAttackRelease('16n', at, e.vel);
+            snareBody.triggerAttackRelease('G2', '16n', at, e.vel);
+            break;
+          case 'hat': {
+            // 連打（ロール）：16分音符の中を等分して、だんだん弱く。1打ごとの長さも短くする
+            const n = e.roll ?? 1;
+            for (let k = 0; k < n; k++) hat.triggerAttackRelease(n > 1 ? 0.03 : '16n', at + (k * sixteenth) / n, e.vel * (1 - k * 0.12));
+            break;
           }
-        }
-      } else for (const e of score[step]) {
-        // 土台の楽譜（天気から作った曲）に、スタイルの味付けを重ねて鳴らす（スタンダード・テクノ）
-        if (e.track === 'kick' || e.track === 'hat') {
-          if (st.drums === 'score') this.synths![e.track].trigger(e, t);
-        } else if (e.track === 'bass') {
-          if (st.bass === 'score') this.synths!.bass.trigger(e, t);
-        } else if (e.track === 'melody') {
-          if (st.melody === 'score' && stepHash(step) < st.melodyKeep) {
+          case 'melody':
             // ローファイ：音ごとに少しだけ音程がよれる（伸びたテープ）
-            if (st.detune) melody.detune.setValueAtTime((stepHash(step + 7) * 2 - 1) * st.detune, t);
-            this.synths!.melody.trigger(e, t);
-          }
-        } else if (e.track === 'pad' && st.padExt.length) {
-          // 和音の色づけ（ローファイ：7度と9度）。楽譜の和音はそのままに、上に重ねる
-          this.synths!.pad.trigger({ ...e, midi: [...e.midi, ...st.padExt.map((x) => degreeToMidi(p, chord + x, 4))] }, t);
-        } else if (e.track !== 'snare') this.synths![e.track].trigger(e, t);
-      }
-      if (!st.arranged) {
-        if (st.melody === 'motif') {
-          const m = motifNote(p, chord, sib);
-          if (m !== null) melody.triggerAttackRelease(freq(m), '16n', t, sib === 0 ? 0.7 : 0.55);
+            if (st.detune) melody.detune.setValueAtTime((stepHash(step + 7) * 2 - 1) * st.detune, at);
+            melody.triggerAttackRelease(freq(e.midi[0]), dur, at, e.vel);
+            break;
+          case 'bass':
+            bass.triggerAttackRelease(freq(e.midi[0]), dur, at, e.vel);
+            break;
+          case 'pad':
+            pad.triggerAttackRelease(e.midi.map(freq), dur, at, e.vel);
+            break;
+          case 'rain':
+            rain.triggerAttackRelease(freq(e.midi[0]), dur, at, e.vel);
+            break;
         }
-        const bh = bassHit(st.bass, section, sib, chord, bar);
-        if (bh) bass.triggerAttackRelease(freq(degreeToMidi(p, bh.deg, 2)), bh.dur, t, bh.vel);
-        if (st.drums !== 'score')
-          for (const h of st.drums(section, sib, bar)) {
-            if (h.kind === 'kick') kick.triggerAttackRelease('A1', '8n', t, h.vel);
-            else if (h.kind === 'hat') hits(h.roll ?? 1, t, h.vel);
-            else snareHit(t, h.vel);
-          }
       }
       // 針のプツプツ：16分音符の中のばらばらな位置に、ばらばらな強さで（拍に揃わないのが本物らしい）
       if (st.vinyl > 0 && Math.random() < 0.45 * st.vinyl) {
@@ -414,7 +388,7 @@ export class Engine {
       // 空の粒子は風の強さに比例して増える（sky.ts）。音も同じく、風の強さに比例して鳴る確率と強さが増す
       if (g > 0.04 && Math.random() < Math.min(1, g * 1.2)) {
         const deg = arpDegree(chord, this.arpIndex++, this.gust!.dir);
-        arpSynth.triggerAttackRelease(freq(degreeToMidi(p, deg, 5)), '16n', t, 0.3 + g * 0.7);
+        arpSynth.triggerAttackRelease(freq(degreeToMidi(p, deg, 5)), '16n', time, 0.3 + g * 0.7);
         this.arpCount++;
       }
     }, '16n');
@@ -573,6 +547,40 @@ export class Engine {
       // 30ms かけて動かす（プツッという音を出さない）
       for (const l of t.layers) for (const g of [this.dry[l], this.wet[l]]) g?.gain.setTargetAtTime(on ? 1 : 0, now, 0.01);
     }
+  }
+
+  /** そのトラックがいま聞こえる設定か（ミキサーの消音・ソロ） */
+  trackOn(id: MixId): boolean {
+    return this.soloTrack ? id === this.soloTrack : !this.muted.has(id);
+  }
+
+  /** 楽譜の読み位置（16分音符の番号。小数）。止まっていれば null */
+  stepNow(): number | null {
+    const T = Tone.getTransport();
+    if (T.state !== 'started' || !this.params) return null;
+    return mod(T.ticks / (T.PPQ / 4) + this.offset, this.total);
+  }
+
+  /**
+   * 空のピアノロール用：いまの読み位置の back 前〜 ahead 先にある音符（いま鳴らしているスタイルの譜面）。
+   * x は読み位置からの距離（16分音符いくつ分。マイナスは鳴り終えた側）、len は長さ。曲の終わりで頭に回り込む
+   */
+  rollNotes(back: number, ahead: number): RollNote[] {
+    const now = this.stepNow();
+    const sc = this.arranged?.[this.style.id];
+    if (now === null || !sc) return [];
+    const out: RollNote[] = [];
+    const base = Math.floor(now);
+    // 長い音（和音など最大1小節）は、始まりが画面の左より前でも描くため 16 余分にさかのぼる
+    for (let i = base - Math.ceil(back) - 16; i <= base + Math.ceil(ahead); i++) {
+      for (const e of sc[mod(i, this.total)]) {
+        const x = i + (e.shift ?? 0) - now;
+        const len = e.len ?? DUR_STEPS[e.dur] ?? 1;
+        if (x + len < -back || x > ahead) continue;
+        out.push({ track: e.track, midi: e.midi, x, len, vel: e.vel, roll: e.roll ?? 1, on: this.trackOn(TRACK_OF[e.track]) });
+      }
+    }
+    return out;
   }
 
   /** トラックごとのいまの大きさ（dB）。止まっていれば -Infinity */

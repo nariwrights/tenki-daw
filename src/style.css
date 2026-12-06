@@ -39,7 +39,8 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; t
 
 /* 上：場所と日付の一文、再生ボタン */
 .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 0 16px; }
-.head-text { min-width: 0; }
+/* 見出しは残りの幅いっぱいに縮み、再生ボタンはいつも右上（見出しが長い日も、ボタンだけ下の行に落ちない） */
+.head-text { flex: 1 1 0; min-width: 0; }
 .place { font-size: 13px; font-weight: 700; display: flex; flex-wrap: wrap; gap: 0 1em; opacity: 0.9; }
 .place span:empty { display: none; }
 h1 {

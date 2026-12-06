@@ -4,6 +4,7 @@
 import { seededRandom, norm, clamp } from './mapping';
 import { Observation, hourlyAt, minutesOf } from './weather';
 import type { Gust } from './gust';
+import type { RollNote } from './music';
 
 type RGB = [number, number, number];
 const hex = (h: string): RGB => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as RGB;
@@ -55,6 +56,11 @@ export class Sky {
   private cursor = { x: 0, y: 0, on: false, down: false, downAt: -1e9, upAt: -1e9 };
   /** 再生中の拍の位置（0〜1、拍の頭で0）。止まっていれば null。輪がゆるく脈打つ */
   beat?: () => number | null;
+  /**
+   * 空に薄く描く譜面（ピアノロール）。x：再生位置の線の横位置（CSS px、止まっていれば null）。
+   * notes：その位置の前後の音符（距離は16分音符いくつ分）
+   */
+  roll?: { x: () => number | null; notes: (back: number, ahead: number) => RollNote[]; band: () => { top: number; bottom: number } };
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
@@ -235,6 +241,87 @@ export class Sky {
       : { x: Math.random() * this.W, y: this.flow.y > 0 ? 0 : this.H, life };
   }
 
+  /**
+   * 譜面（ピアノロール）：再生位置の線へ、右から音符が流れてくる。線を過ぎた音符はゆっくり消える。
+   * 縦は音の高さ（高い音ほど上）、横の長さは音の長さ。主旋律は少し太く明るく、和音は細く、ベースは太く淡く。
+   * ドラムは下の帯に点と短い縦線で（キック＝点、スネア＝縦線、ハイハット＝小さな点、連打は点が並ぶ）。
+   * いま鳴っている音符は明るく、ミキサーで消したトラックはほとんど見えなくする。
+   * 動きを減らす設定のときは描かない（流れ続けるため）
+   */
+  private drawRoll() {
+    if (this.reduce || !this.roll) return;
+    const x0css = this.roll.x();
+    if (x0css === null) return;
+    const { ctx, dpr, W } = this;
+    const cssW = W / dpr;
+    const pps = clamp(cssW / 110, 5, 11) * dpr; // 16分音符1つ分の横幅
+    const x0 = x0css * dpr;
+    const back = 12; // 過ぎた音符が消えるまで（16分音符いくつ分）
+    const ahead = Math.max(0, (W - x0) / pps) + 1;
+    const notes = this.roll.notes(back, ahead);
+    if (!notes.length) return;
+    // 縦の範囲：見出しの下〜一文の上（画面の文字の位置から決める）。下の端の帯にドラム。
+    // 音の高さは MIDI 38（低いベース）〜 92（雨粒）
+    const band = this.roll.band();
+    const top = band.top * dpr;
+    const bottom = band.bottom * dpr;
+    const drumY = bottom - 4 * dpr;
+    const yOf = (m: number) => top + (1 - clamp((m - 38) / 54, 0, 1)) * (drumY - 26 * dpr - top);
+    // 狭い画面では文字と重なりやすいので、さらに薄く
+    const k = cssW < 600 ? 0.75 : 1;
+    const STYLE: Record<string, { w: number; a: number }> = {
+      melody: { w: 2.2, a: 0.55 },
+      bass: { w: 3, a: 0.26 },
+      pad: { w: 1.2, a: 0.24 },
+      rain: { w: 1, a: 0.45 },
+    };
+    ctx.lineCap = 'round';
+    for (const n of notes) {
+      const xs = x0 + n.x * pps;
+      const xe = xs + Math.max(n.len * pps - 2 * dpr, 2 * dpr);
+      const sounding = n.x <= 0 && n.x + n.len > 0;
+      // 過ぎた音符は back のあいだに消える
+      const fade = n.x + n.len < 0 ? clamp(1 + (n.x + n.len) / back, 0, 1) : 1;
+      const mute = n.on ? 1 : 0.15;
+      if (n.track === 'kick' || n.track === 'snare' || n.track === 'hat') {
+        const a = (sounding ? 0.85 : 0.4) * fade * mute * k * (0.5 + n.vel * 0.5);
+        ctx.fillStyle = ctx.strokeStyle = `rgba(255,255,255,${a.toFixed(3)})`;
+        if (n.track === 'kick') {
+          ctx.beginPath();
+          ctx.arc(xs, drumY, 2.6 * dpr, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (n.track === 'snare') {
+          ctx.lineWidth = 1.4 * dpr;
+          ctx.beginPath();
+          ctx.moveTo(xs, drumY - 9 * dpr);
+          ctx.lineTo(xs, drumY - 3 * dpr);
+          ctx.stroke();
+        } else {
+          for (let r = 0; r < n.roll; r++) {
+            ctx.beginPath();
+            ctx.arc(xs + (r * pps) / n.roll, drumY - 14 * dpr, 1.1 * dpr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        continue;
+      }
+      const s = STYLE[n.track];
+      if (!s) continue;
+      const a = Math.min(0.9, s.a * (sounding ? 1.8 : 1)) * fade * mute * k;
+      if (a < 0.01) continue;
+      ctx.strokeStyle = `rgba(255,255,255,${a.toFixed(3)})`;
+      ctx.lineWidth = s.w * (sounding ? 1.3 : 1) * dpr;
+      ctx.beginPath();
+      for (const m of n.midi) {
+        const y = yOf(m);
+        ctx.moveTo(xs, y);
+        ctx.lineTo(xe, y);
+      }
+      ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+  }
+
   private draw() {
     const { ctx, W, H } = this;
     // 空（横方向：時刻）
@@ -283,6 +370,8 @@ export class Sky {
         if (c.x + c.r * 1.8 < 0) c.x = W + c.r * 1.8;
       }
     }
+
+    this.drawRoll();
 
     // 雨
     if (this.obs.precipitation > 0) {
