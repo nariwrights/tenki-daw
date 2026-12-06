@@ -10,7 +10,8 @@ import { degreeToMidi, type MusicParams } from './mapping';
 
 export type StyleId = 'standard' | 'techno' | 'hiphop' | 'lofi';
 export type DrumKind = 'kick' | 'snare' | 'hat';
-export interface DrumHit { kind: DrumKind; vel: number }
+/** roll：その16分音符の中を何回に割って連打するか（2＝32分、3＝3連） */
+export interface DrumHit { kind: DrumKind; vel: number; roll?: number }
 
 export interface Style {
   id: StyleId;
@@ -27,10 +28,10 @@ export interface Style {
   melodyKeep: number;
   /** 主旋律の音量（dB）。触った音の存在感（主旋律と同じか少し上）を保つため、上げる方向には使わない */
   melodyDb: number;
-  /** ベース：楽譜どおり／裏打ちの8分（テクノ）／ブーンバップの跳ね（ヒップホップ） */
-  bass: 'score' | 'offbeat' | 'boom';
-  /** 和音に7度を足す（ローファイのジャジーな響き） */
-  pad7th: boolean;
+  /** ベース：楽譜どおり／裏打ちの8分（テクノ）／長く伸びてすべる 808（ヒップホップ） */
+  bass: 'score' | 'offbeat' | '808';
+  /** 和音に足す音（根音から数えた段。6＝7度、8＝9度）。ローファイの都会的なジャズの響き */
+  padExt: number[];
   /** 曲の層だけにかけるこもらせフィルター（Hz）。触った音にはかけない */
   colourHz: number;
   /** こもらせフィルターの傾き（-24 は急にこもる） */
@@ -48,6 +49,8 @@ export interface Style {
   /** スネアとハイハットの音量（dB）・スネアの余韻（秒） */
   snare: { noiseDb: number; bodyDb: number; decay: number };
   hatDb: number;
+  /** ハイハットの高音を丸めるフィルター（Hz）。連打が増えるスタイルほど低くして、刺さらないようにする */
+  hatHz: number;
   /** 主旋律のこだま（付点8分）の量 0〜1 */
   echo: number;
   /** パッドのフィルターの下限（Hz） */
@@ -71,76 +74,89 @@ function technoDrums(section: number, s: number): DrumHit[] {
   return out;
 }
 
-/** ヒップホップ（ブーンバップ）：ドラムが主役。夜明けから最初の拍で鳴る。
- *  ドン（1拍目）・タッ（2拍目）・ドッドン（2拍目の裏の裏＋3拍目の裏）・タッ（4拍目）。
- *  奇数小節はキックが1つ増え、小節の終わりに小さな「ゴースト」スネアが入る */
+/** ヒップホップ（日本の現行トラップ寄り）：16分で刻み続けるハイハットと、ところどころの連打（ロール）で前に進む。
+ *  キックは 808 ベースと同じ位置で短く、スネア（クラップ寄り）は2・4拍目。夜明けの最初の拍から鳴る。
+ *  遊び心のある跳ね：キックとハットの強弱を裏に寄せ、2小節目は裏から食い込む。
+ *  連打の位置は小節ごとに変える（4小節でひと回り）。強さで刻みに抑揚を付け、機械的な連打にしない */
 function hiphopDrums(section: number, s: number, bar: number): DrumHit[] {
   const out: DrumHit[] = [];
-  const odd = bar % 2 === 1;
+  const b4 = bar % 4;
+  // キック：1拍目、2拍目の最後の16分（跳ねる食い込み）、3拍目の裏。偶数・奇数の小節と4小節目で形を変える
   if (s === 0) out.push({ kind: 'kick', vel: 1 });
-  if (s === 10) out.push({ kind: 'kick', vel: 0.85 });
-  if (s === 7 && odd) out.push({ kind: 'kick', vel: 0.6 });
-  if (s === 3 && !odd && section >= 1) out.push({ kind: 'kick', vel: 0.4 });
+  if (s === 7 && b4 !== 3) out.push({ kind: 'kick', vel: 0.65 });
+  if (s === 10 && b4 % 2 === 0) out.push({ kind: 'kick', vel: 0.8 });
+  if (s === 11 && b4 % 2 === 1) out.push({ kind: 'kick', vel: 0.8 });
+  if (s === 14 && b4 === 3) out.push({ kind: 'kick', vel: 0.6 });
   if (at([4, 12], s)) out.push({ kind: 'snare', vel: 1 });
-  if (s === 15 && odd) out.push({ kind: 'snare', vel: 0.22 });
-  if (s % 2 === 0) out.push({ kind: 'hat', vel: s % 4 === 0 ? 0.5 : 0.32 });
+  // ハイハット：16分で刻む。拍の頭は強く、裏の16分は弱く（ちょこちょこ弾む）
+  const roll = (b4 === 1 && s === 14) ? 3 : (b4 === 3 && (s === 13 || s === 15)) ? 2 : (b4 === 2 && s === 6) ? 2 : 0;
+  // 夕暮れは少しだけ落ち着かせる（連打を減らす）
+  const r = section === 4 && roll === 3 ? 2 : roll;
+  out.push({ kind: 'hat', vel: s % 4 === 0 ? 0.55 : s % 2 === 0 ? 0.4 : 0.26, ...(r ? { roll: r } : {}) });
   return out;
 }
 
-/** ローファイ：やわらかいキックと、乾いた軽いスネア。夜明けから鳴る。ハイハットはごく小さく */
+/** ローファイ（都会の夜のチル）：やわらかいキック、軽く当てるリムショット、ゆるく跳ねる小さなハイハット */
 function lofiDrums(_section: number, s: number, bar: number): DrumHit[] {
   const out: DrumHit[] = [];
-  if (s === 0 || s === 10 || (bar % 2 === 1 && s === 7)) out.push({ kind: 'kick', vel: s === 0 ? 0.85 : 0.55 });
-  if (at([4, 12], s)) out.push({ kind: 'snare', vel: 0.75 });
-  if (s % 2 === 0) out.push({ kind: 'hat', vel: s % 4 === 0 ? 0.35 : 0.2 });
+  if (s === 0 || (bar % 2 === 0 && s === 10) || (bar % 2 === 1 && s === 9)) out.push({ kind: 'kick', vel: s === 0 ? 0.8 : 0.5 });
+  if (at([4, 12], s)) out.push({ kind: 'snare', vel: 0.6 });
+  if (s % 2 === 0) out.push({ kind: 'hat', vel: s % 4 === 0 ? 0.3 : 0.18 });
   return out;
 }
 
-const PAD_STANDARD = { envelope: { attack: 0.8, decay: 0.6, sustain: 0.8, release: 3 }, volume: -11 };
-const BASS_STANDARD = { oscillator: { type: 'square' }, envelope: { attack: 0.04, decay: 0.4, sustain: 0.6, release: 0.8 }, filterEnvelope: { baseFrequency: 180, octaves: 1.8, decay: 0.4 }, volume: -14 };
+const PAD_STANDARD = { oscillator: { type: 'fattriangle', count: 3, spread: 12 }, envelope: { attack: 0.8, decay: 0.6, sustain: 0.8, release: 3 }, volume: -11 };
+const BASS_STANDARD = { oscillator: { type: 'square' }, portamento: 0, envelope: { attack: 0.04, decay: 0.4, sustain: 0.6, release: 0.8 }, filterEnvelope: { baseFrequency: 180, octaves: 1.8, decay: 0.4 }, volume: -14 };
 const KICK_STANDARD = { pitchDecay: 0.06, octaves: 4, envelope: { decay: 0.4 }, volume: -10 };
 const SNARE_STANDARD = { noiseDb: -15, bodyDb: -16, decay: 0.16 };
 // 味付けを足さないときの値（スタンダードとテクノ）
-const PLAIN = { colourRolloff: -12 as const, wobble: 0, wobbleHz: 0.55, wobbleDepth: 0.12, drive: 0, vinyl: 0, detune: 0, snare: SNARE_STANDARD, hatDb: -22 };
+const PLAIN = { colourRolloff: -12 as const, wobble: 0, wobbleHz: 0.55, wobbleDepth: 0.12, drive: 0, vinyl: 0, detune: 0, snare: SNARE_STANDARD, hatDb: -22, hatHz: 3200, padExt: [] };
 
 export const STYLES: Record<StyleId, Style> = {
   standard: {
     id: 'standard', name: 'スタンダード', desc: '天気の変換ルールそのままの音',
-    tempoMul: 1, swing: 0, melody: 'score', melodyKeep: 1, melodyDb: -2, bass: 'score', pad7th: false,
+    tempoMul: 1, swing: 0, melody: 'score', melodyKeep: 1, melodyDb: -2, bass: 'score',
     colourHz: 18000, echo: 0, padFilterHz: 700, ...PLAIN,
     pad: PAD_STANDARD, bassSynth: BASS_STANDARD, kick: KICK_STANDARD, drums: 'score',
   },
   techno: {
     id: 'techno', name: 'テクノ', desc: '四つ打ちと、同じ形をくり返す短いフレーズ',
-    tempoMul: 1.25, swing: 0, melody: 'motif', melodyKeep: 1, melodyDb: -2, bass: 'offbeat', pad7th: false,
+    tempoMul: 1.25, swing: 0, melody: 'motif', melodyKeep: 1, melodyDb: -2, bass: 'offbeat',
     colourHz: 9000, echo: 0.28, padFilterHz: 520, ...PLAIN,
-    pad: { envelope: { attack: 0.02, decay: 0.35, sustain: 0.25, release: 0.7 }, volume: -13 },
-    bassSynth: { oscillator: { type: 'square' }, envelope: { attack: 0.01, decay: 0.18, sustain: 0.2, release: 0.15 }, filterEnvelope: { baseFrequency: 150, octaves: 2.2, decay: 0.15 }, volume: -13 },
+    pad: { ...PAD_STANDARD, envelope: { attack: 0.02, decay: 0.35, sustain: 0.25, release: 0.7 }, volume: -13 },
+    bassSynth: { ...BASS_STANDARD, envelope: { attack: 0.01, decay: 0.18, sustain: 0.2, release: 0.15 }, filterEnvelope: { baseFrequency: 150, octaves: 2.2, decay: 0.15 }, volume: -13 },
     kick: { pitchDecay: 0.05, octaves: 5, envelope: { decay: 0.45 }, volume: -8 },
     drums: technoDrums,
   },
-  // ヒップホップ：ドラムが主役。太く長いキック、胴の鳴るスネア、強い跳ね。ベースは三角波で低く丸く、キックに寄りそう
+  // ヒップホップ（日本の現行トラップ寄り＋遊び心のある弾み）：
+  // 音程を持って長く伸び、音と音のあいだをすべる 808 ベース。16分のハイハットと連打で前に進む（テンポは少し速め）。
+  // 上物は暗く少なく冷たく：主旋律は大きく間引き、パッドは短く小さく。こだまで隙間に冷たい奥行きを出す。
+  // 連打で増えるハイハットは高音をいつもより低く（2.6kHz）丸め、イヤホンで刺さらないようにする
   hiphop: {
-    id: 'hiphop', name: 'ヒップホップ', desc: 'ドラムが主役の、重く跳ねるブーンバップ',
-    tempoMul: 0.88, swing: 0.5, melody: 'score', melodyKeep: 0.45, melodyDb: -2.5, bass: 'boom', pad7th: false,
-    colourHz: 3600, colourRolloff: -12, echo: 0, padFilterHz: 600,
-    wobble: 0, wobbleHz: 0.55, wobbleDepth: 0.12, drive: 0.2, vinyl: 0, detune: 0,
-    snare: { noiseDb: -10, bodyDb: -8, decay: 0.24 }, hatDb: -19,
-    pad: { envelope: { attack: 0.02, decay: 0.9, sustain: 0.3, release: 0.9 }, volume: -14 },
-    bassSynth: { oscillator: { type: 'triangle' }, envelope: { attack: 0.01, decay: 0.7, sustain: 0.6, release: 0.5 }, filterEnvelope: { baseFrequency: 220, octaves: 0.6, decay: 0.3 }, volume: -6 },
-    kick: { pitchDecay: 0.09, octaves: 6, envelope: { decay: 0.75 }, volume: -3 },
+    id: 'hiphop', name: 'ヒップホップ', desc: 'ハイハットの連打と、長く伸びてすべる808ベースのトラップ',
+    tempoMul: 1.08, swing: 0.14, melody: 'score', melodyKeep: 0.35, melodyDb: -2.5, bass: '808',
+    colourHz: 6000, colourRolloff: -12, echo: 0.22, padFilterHz: 420,
+    wobble: 0, wobbleHz: 0.55, wobbleDepth: 0.12, drive: 0.25, vinyl: 0, detune: 0,
+    snare: { noiseDb: -11, bodyDb: -15, decay: 0.15 }, hatDb: -19, hatHz: 2600, padExt: [],
+    pad: { oscillator: { type: 'fatsine', count: 2, spread: 10 }, envelope: { attack: 0.01, decay: 0.6, sustain: 0.15, release: 0.8 }, volume: -17 },
+    // 808：正弦波に近い三角波＋軽い歪みで、小さなスピーカーでも音程が分かる。長く伸ばし、次の音へすべる
+    bassSynth: { oscillator: { type: 'triangle' }, portamento: 0.07, envelope: { attack: 0.005, decay: 1.4, sustain: 0.55, release: 0.6 }, filterEnvelope: { baseFrequency: 260, octaves: 0.5, decay: 0.3 }, volume: -5 },
+    kick: { pitchDecay: 0.04, octaves: 5, envelope: { decay: 0.22 }, volume: -6 },
     drums: hiphopDrums,
   },
-  // ローファイ：針のサーッ・プツプツ、よれるテープ、軽い歪み、急にこもる上の帯域。音の輪郭が少し崩れる
+  // ローファイ（都会の夜のチル）：和音に7度と9度を足したジャズ寄りの響きを、エレピのような丸い音で。
+  // 針の音とテープのよれは「ほのかに」まで下げ、こもらせすぎない（古さより、夜の静けさ）。
+  // テンポはゆったり、跳ねは気だるく。主旋律にこだまを薄く掛け、夜の街の奥行きを出す
   lofi: {
-    id: 'lofi', name: 'ローファイ', desc: 'レコードの針の音と、よれるテープの、くぐもった音',
-    tempoMul: 0.78, swing: 0.33, melody: 'score', melodyKeep: 0.5, melodyDb: -1.5, bass: 'score', pad7th: true,
-    colourHz: 1700, colourRolloff: -24, echo: 0, padFilterHz: 450,
-    wobble: 1, wobbleHz: 0.6, wobbleDepth: 0.8, drive: 0.5, vinyl: 1, detune: 14,
-    snare: { noiseDb: -14, bodyDb: -12, decay: 0.12 }, hatDb: -23,
-    pad: { envelope: { attack: 0.3, decay: 0.8, sustain: 0.7, release: 2.5 }, volume: -11 },
-    bassSynth: { oscillator: { type: 'triangle' }, envelope: { attack: 0.04, decay: 0.5, sustain: 0.7, release: 0.6 }, filterEnvelope: { baseFrequency: 130, octaves: 1, decay: 0.4 }, volume: -10 },
-    kick: { pitchDecay: 0.06, octaves: 3, envelope: { decay: 0.45 }, volume: -7 },
+    id: 'lofi', name: 'ローファイ', desc: '都会の夜の、ジャズ寄りの和音とチルな質感',
+    tempoMul: 0.86, swing: 0.28, melody: 'score', melodyKeep: 0.55, melodyDb: -1.5, bass: 'score',
+    colourHz: 3200, colourRolloff: -12, echo: 0.16, padFilterHz: 520,
+    wobble: 1, wobbleHz: 0.4, wobbleDepth: 0.3, drive: 0.15, vinyl: 0.45, detune: 5,
+    snare: { noiseDb: -19, bodyDb: -13, decay: 0.07 }, hatDb: -24, hatHz: 2800, padExt: [6, 8],
+    // エレピ寄りの和音：立ち上がりは速く、ゆっくり減衰する。声の広がりは小さく
+    pad: { oscillator: { type: 'fatsine', count: 2, spread: 6 }, envelope: { attack: 0.015, decay: 1.8, sustain: 0.35, release: 2 }, volume: -10 },
+    bassSynth: { oscillator: { type: 'triangle' }, portamento: 0, envelope: { attack: 0.03, decay: 0.6, sustain: 0.6, release: 0.6 }, filterEnvelope: { baseFrequency: 150, octaves: 1, decay: 0.4 }, volume: -11 },
+    kick: { pitchDecay: 0.05, octaves: 3, envelope: { decay: 0.4 }, volume: -9 },
     drums: lofiDrums,
   },
 };
@@ -170,13 +186,16 @@ export function motifNote(p: Pick<MusicParams, 'rootPc' | 'mode'>, chord: number
 }
 
 /** ベースのパターン（その16分音符で鳴らす段・長さ・強さ。なければ null） */
-export function bassHit(kind: Style['bass'], section: number, stepInBar: number, chord: number): { deg: number; dur: string; vel: number } | null {
+export function bassHit(kind: Style['bass'], section: number, stepInBar: number, chord: number, bar = 0): { deg: number; dur: string; vel: number } | null {
   if (kind === 'offbeat') return section >= 1 && stepInBar % 4 === 2 ? { deg: chord, dur: '16n', vel: 0.7 } : null;
-  // ブーンバップのベース：キックと同じ位置で、根音を長く太く。3拍目の裏だけ5度へ
-  if (kind === 'boom') {
-    if (stepInBar === 0) return { deg: chord, dur: '4n.', vel: 0.95 };
-    if (stepInBar === 7) return { deg: chord, dur: '16n', vel: 0.55 };
-    if (stepInBar === 10) return { deg: chord + 4, dur: '4n', vel: 0.8 };
+  // 808：キックと同じ位置で根音を長く伸ばす。跳ねる食い込み（7）ではオクターブ上へすべり上がって戻る（弾む遊び）。
+  // 4小節目の終わりは5度へすべって、次の小節の頭へつなぐ
+  if (kind === '808') {
+    const b4 = bar % 4;
+    if (stepInBar === 0) return { deg: chord, dur: '4n.', vel: 1 };
+    if (stepInBar === 7 && b4 !== 3) return { deg: chord + 7, dur: '16n', vel: 0.6 };
+    if ((stepInBar === 10 && b4 % 2 === 0) || (stepInBar === 11 && b4 % 2 === 1)) return { deg: chord, dur: '4n', vel: 0.85 };
+    if (stepInBar === 14 && b4 === 3) return { deg: chord + 4, dur: '8n', vel: 0.75 };
   }
   return null;
 }

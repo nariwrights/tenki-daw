@@ -18,23 +18,42 @@ describe('スタイル共通の規律', () => {
         }
   });
 
-  it('ローファイで足す7度の音も 250Hz〜4.5kHz に収まる', () => {
-    for (const k of keys)
-      for (let chord = 0; chord < 7; chord++) {
-        const f = hz(degreeToMidi(k, chord + 6, 4));
-        expect(f).toBeGreaterThanOrEqual(250);
-        expect(f).toBeLessThan(4500);
-      }
+  it('和音に足す音（ローファイの7度・9度）も 250Hz〜4.5kHz に収まる', () => {
+    for (const id of STYLE_ORDER)
+      for (const x of STYLES[id].padExt)
+        for (const k of keys)
+          for (let chord = 0; chord < 7; chord++) {
+            const f = hz(degreeToMidi(k, chord + x, 4));
+            expect(f).toBeGreaterThanOrEqual(250);
+            expect(f).toBeLessThan(4500);
+          }
   });
 
-  it('ベースのパターンは 60Hz 以上（スピーカーで鳴る高さ）', () => {
-    for (const kind of ['offbeat', 'boom'] as const)
+  it('ベースのパターン（808 を含む）は 60Hz 以上・500Hz 未満', () => {
+    for (const kind of ['offbeat', '808'] as const)
       for (const k of keys)
         for (let chord = 0; chord < 7; chord++)
-          for (let s = 0; s < 16; s++) {
-            const b = bassHit(kind, 2, s, chord);
-            if (b) expect(hz(degreeToMidi(k, b.deg, 2))).toBeGreaterThanOrEqual(60);
-          }
+          for (let bar = 0; bar < 4; bar++)
+            for (let s = 0; s < 16; s++) {
+              const b = bassHit(kind, 2, s, chord, bar);
+              if (!b) continue;
+              expect(hz(degreeToMidi(k, b.deg, 2))).toBeGreaterThanOrEqual(60);
+              expect(hz(degreeToMidi(k, b.deg, 2))).toBeLessThan(500);
+            }
+  });
+
+  it('ヒップホップは遅く感じさせない（スタンダード以上のテンポ）、ハイハットは連打を含み 16分で刻む', () => {
+    expect(STYLES.hiphop.tempoMul).toBeGreaterThanOrEqual(1);
+    const d = STYLES.hiphop.drums;
+    if (d === 'score') throw new Error('パターンがない');
+    let rolls = 0;
+    for (let bar = 0; bar < 4; bar++)
+      for (let s = 0; s < 16; s++) {
+        const hats = d(2, s, bar).filter((h) => h.kind === 'hat');
+        expect(hats.length).toBe(1);
+        rolls += hats.filter((h) => (h.roll ?? 1) > 1).length;
+      }
+    expect(rolls).toBeGreaterThanOrEqual(3);
   });
 
   it('テンポは天気の幅のどこでも 50〜140 BPM', () => {

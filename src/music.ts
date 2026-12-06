@@ -263,6 +263,7 @@ export class Engine {
       snareBody.volume.setValueAtTime(s.snare.bodyDb, time);
       snareNoise.envelope.decay = s.snare.decay;
       hat.volume.setValueAtTime(s.hatDb, time);
+      hatTone.frequency.setValueAtTime(s.hatHz, time);
       if (!s.detune) melody.detune.setValueAtTime(0, time);
       styleEcho.wet.setValueAtTime(s.echo, time);
       melody.volume.setValueAtTime(s.melodyDb, time);
@@ -309,28 +310,34 @@ export class Engine {
             if (st.detune) melody.detune.setValueAtTime((stepHash(step + 7) * 2 - 1) * st.detune, t);
             this.synths!.melody.trigger(e, t);
           }
-        } else if (e.track === 'pad' && st.pad7th) {
-          this.synths!.pad.trigger({ ...e, midi: [...e.midi, degreeToMidi(p, chord + 6, 4)] }, t);
+        } else if (e.track === 'pad' && st.padExt.length) {
+          // 和音の色づけ（ローファイ：7度と9度）。楽譜の和音はそのままに、上に重ねる
+          this.synths!.pad.trigger({ ...e, midi: [...e.midi, ...st.padExt.map((x) => degreeToMidi(p, chord + x, 4))] }, t);
         } else this.synths![e.track].trigger(e, t);
       }
       if (st.melody === 'motif') {
         const m = motifNote(p, chord, sib);
         if (m !== null) melody.triggerAttackRelease(freq(m), '16n', t, sib === 0 ? 0.7 : 0.55);
       }
-      const bh = bassHit(st.bass, section, sib, chord);
+      const bar = Math.floor(step / 16);
+      const bh = bassHit(st.bass, section, sib, chord, bar);
       if (bh) bass.triggerAttackRelease(freq(degreeToMidi(p, bh.deg, 2)), bh.dur, t, bh.vel);
       if (st.drums !== 'score') {
-        for (const h of st.drums(section, sib, Math.floor(step / 16))) {
+        const sixteenth = 15 / T.bpm.getValueAtTime(time);
+        for (const h of st.drums(section, sib, bar)) {
           if (h.kind === 'kick') kick.triggerAttackRelease('A1', '8n', t, h.vel);
-          else if (h.kind === 'hat') hat.triggerAttackRelease('16n', t, h.vel);
-          else {
+          else if (h.kind === 'hat') {
+            // 連打（ロール）：16分音符の中を等分して、だんだん弱く。1打ごとの長さも短くする
+            const n = h.roll ?? 1;
+            for (let k = 0; k < n; k++) hat.triggerAttackRelease(n > 1 ? 0.03 : '16n', t + (k * sixteenth) / n, h.vel * (1 - k * 0.12));
+          } else {
             snareNoise.triggerAttackRelease('16n', t, h.vel);
             snareBody.triggerAttackRelease('G2', '16n', t, h.vel);
           }
         }
       }
       // 針のプツプツ：16分音符の中のばらばらな位置に、ばらばらな強さで（拍に揃わないのが本物らしい）
-      if (st.vinyl > 0 && Math.random() < 0.45) {
+      if (st.vinyl > 0 && Math.random() < 0.45 * st.vinyl) {
         const r = Math.random();
         crackle.triggerAttackRelease(0.01, time + r * (15 / T.bpm.getValueAtTime(time)), 0.15 + 0.85 * Math.random() ** 2);
       }
