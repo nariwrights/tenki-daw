@@ -8,7 +8,7 @@ import type { Gust } from './gust';
  * 全体の持ち上げ量とリミッターの上限（dB）。scripts/measure-audio.mjs で実測して合わせる。
  * 丸め処理を歪みの出ない形に変えた際（以前は小さな音も約2.5dB持ち上げていた）、平均の大きさを保つよう調整
  */
-const MASTER_GAIN_DB = 5.7;
+const MASTER_GAIN_DB = 4.7; // 嵐の天気でも瞬間最大に余裕を残すため、リミッターの手前で1dB下げた
 const LIMIT_DB = -1.5;
 
 /** チャイムとアルペジオの音量（dB）。scripts/measure-touch.mjs で本編と比べて合わせる */
