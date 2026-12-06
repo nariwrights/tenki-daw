@@ -245,6 +245,13 @@ export class Engine {
     return typeof v === 'number' && Number.isFinite(v) ? v : 0;
   }
 
+  /** 拍の中のいまの位置（0=拍の頭〜1）。止まっていれば null */
+  beatPhase(): number | null {
+    const T = Tone.getTransport();
+    if (T.state !== 'started') return null;
+    return (T.ticks % T.PPQ) / T.PPQ;
+  }
+
   /** 楽器ごとのいまの大きさ（dB） */
   voiceLevels(): Record<string, number> {
     const out: Record<string, number> = {};

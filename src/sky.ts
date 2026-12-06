@@ -46,14 +46,98 @@ export class Sky {
   gust?: Gust;
   private clouds: Cloud[] = [];
   private gradientStops: [number, string][] = [];
+  /** 横位置ごとの空の色（カーソルの輪をその場所の色に馴染ませるため） */
+  private skyColors: RGB[] = [];
   private flow = { x: 0.7, y: 0.7, speed: 0.3 };
   private reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   private running = false;
+  /** マウスの位置に出す波紋リング（タッチでは出さない） */
+  private cursor = { x: 0, y: 0, on: false, down: false, downAt: -1e9, upAt: -1e9 };
+  /** 再生中の拍の位置（0〜1、拍の頭で0）。止まっていれば null。輪がゆるく脈打つ */
+  beat?: () => number | null;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
     addEventListener('resize', () => this.resize());
     this.resize();
+    this.watchCursor();
+  }
+
+  private watchCursor() {
+    const c = this.cursor;
+    const move = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      c.x = e.clientX * this.dpr;
+      c.y = e.clientY * this.dpr;
+      c.on = true;
+      if (this.reduce) this.draw();
+    };
+    this.canvas.addEventListener('pointerenter', move);
+    this.canvas.addEventListener('pointermove', move);
+    this.canvas.addEventListener('pointerleave', () => {
+      c.on = false;
+      if (this.reduce) this.draw();
+    });
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      c.down = true;
+      c.downAt = performance.now();
+    });
+    addEventListener('pointerup', () => {
+      if (!c.down) return;
+      c.down = false;
+      c.upAt = performance.now();
+    });
+  }
+
+  /** 横位置 x（0〜1）の空の色 */
+  private skyAt(x: number): RGB {
+    const n = this.skyColors.length;
+    if (!n) return [125, 140, 158];
+    const f = Math.min(1, Math.max(0, x)) * (n - 1);
+    const i = Math.min(n - 2, Math.floor(f));
+    return mix(this.skyColors[i], this.skyColors[i + 1], f - i);
+  }
+
+  /**
+   * 波紋リング：呼吸のようにゆっくり膨らんで縮む（約3.4秒で1往復）。再生中は拍の頭で少しだけ脈打つ。
+   * 押すと、すっと点まで縮み → そこへ雨粒が落ちて既存の波紋が広がる。離すと、ゆっくり戻ってくる。
+   */
+  private drawCursor() {
+    const c = this.cursor;
+    if (!c.on) return;
+    const now = performance.now();
+    const breath = this.reduce ? 0.5 : 0.5 - 0.5 * Math.cos(((now / 1000) * Math.PI * 2) / 3.4);
+    let r = 10 + breath * 5;
+    let a = 0.3 + breath * 0.12;
+    const ph = this.reduce ? null : this.beat?.();
+    if (ph != null) {
+      const k = Math.exp(-ph * 6);
+      r += k * 2.2;
+      a += k * 0.08;
+    }
+    const SHRINK = 160;
+    const since = now - c.downAt;
+    if (since < SHRINK) {
+      const t = since / SHRINK;
+      const e = 1 - (1 - t) * (1 - t); // すっと縮む（最初が速い）
+      r = r + (2.5 - r) * e;
+      a = a * (1 - e * 0.3);
+    } else if (c.down || now - Math.max(c.upAt, c.downAt + 450) < 0) {
+      return; // 押している間（なぞっている間）と、波紋が広がる間は隠す
+    } else {
+      const back = Math.min(1, (now - Math.max(c.upAt, c.downAt + 450)) / 500);
+      r = 2.5 + (r - 2.5) * back;
+      a *= back;
+    }
+    // その場所の空の色を白に寄せた淡い色（空から浮かない）
+    const col = mix(this.skyAt(c.x / (this.W || 1)), [255, 255, 255], 0.62).map(Math.round);
+    const { ctx } = this;
+    ctx.strokeStyle = `rgba(${col.join(',')},${a.toFixed(3)})`;
+    ctx.lineWidth = 1.2 * this.dpr;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, r * this.dpr, 0, Math.PI * 2);
+    ctx.stroke();
   }
 
   setData(o: Observation) {
@@ -97,14 +181,15 @@ export class Sky {
     const rise = minutesOf(o.sunrise);
     const span = Math.max(1, minutesOf(o.sunset) - rise);
     const raining = o.precipitation > 0;
-    this.gradientStops = Array.from({ length: 25 }, (_, i) => {
+    this.skyColors = Array.from({ length: 25 }, (_, i) => {
       const x = i / 24;
       const cloud = hourlyAt(o.hourly.cloudCover, rise + x * span);
       const c = Number.isFinite(cloud) ? cloud : o.cloudCover;
       let col = mix(clearSky(x), OVERCAST, norm(c, 0, 100) * 0.75);
       if (raining) col = mix(col, RAINY, 0.45);
-      return [x, css(col)];
+      return col;
     });
+    this.gradientStops = this.skyColors.map((col, i) => [i / 24, css(col)]);
   }
 
   private computeFlow() {
@@ -235,27 +320,29 @@ export class Sky {
     }
     ctx.stroke();
 
-    // チャイムの雨粒：短い線が少し落ち、落ちた所から輪が広がって消える
+    // チャイムの雨粒：押した点（カーソルの輪が縮んだ所）へ短い線が落ち、そこから輪が広がって消える
     const now = performance.now();
-    this.drops = this.drops.filter((d) => now - d.t0 < 1600);
+    this.drops = this.drops.filter((d) => now - d.t0 < 1500);
     ctx.lineWidth = 1.2 * this.dpr;
     for (const d of this.drops) {
       const age = (now - d.t0) / 1000;
-      if (age < 0.35) {
-        const k = age / 0.35;
-        ctx.strokeStyle = `rgba(255,255,255,${0.85 * (1 - k * 0.5)})`;
+      if (age < 0.2) {
+        const k = age / 0.2;
+        ctx.strokeStyle = `rgba(255,255,255,${0.8 * (1 - k * 0.4)})`;
         ctx.beginPath();
-        ctx.moveTo(d.x, d.y + (k * 28 - 14) * this.dpr);
-        ctx.lineTo(d.x, d.y + (k * 28 - 2) * this.dpr);
+        ctx.moveTo(d.x, d.y + (k * 22 - 26) * this.dpr);
+        ctx.lineTo(d.x, d.y + (k * 22 - 18) * this.dpr);
         ctx.stroke();
       }
-      const ring = Math.max(0, age - 0.25) / 1.35;
+      const ring = Math.max(0, age - 0.17) / 1.3;
       if (ring > 0 && ring < 1) {
         ctx.strokeStyle = `rgba(255,255,255,${0.7 * (1 - ring)})`;
         ctx.beginPath();
-        ctx.ellipse(d.x, d.y + 14 * this.dpr, (6 + ring * 46) * this.dpr, (2 + ring * 14) * this.dpr, 0, 0, Math.PI * 2);
+        ctx.ellipse(d.x, d.y, (3 + ring * 46) * this.dpr, (2.5 + ring * 14) * this.dpr, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
     }
+
+    this.drawCursor();
   }
 }

@@ -29,6 +29,7 @@ const sky = new Sky(skyCanvas);
 sky.gust = gust;
 sky.start();
 const engine = new Engine(gust);
+sky.beat = () => engine.beatPhase();
 let obs: Observation | null = null;
 let params: MusicParams | null = null;
 let built = false;
