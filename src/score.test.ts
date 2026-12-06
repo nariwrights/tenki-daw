@@ -17,6 +17,7 @@ const base: Observation = {
   weatherCode: 1,
   sunrise: '2026-12-05T06:50',
   sunset: '2026-12-05T16:47',
+  kind: 'now',
   hourly: { time: [], temperature: Array.from({ length: 24 }, (_, h) => 6 + Math.sin(h / 4) * 5), cloudCover: Array(24).fill(20) },
 };
 

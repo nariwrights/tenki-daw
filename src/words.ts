@@ -131,7 +131,12 @@ export function styleLine(s: Style, p: MusicParams): { html: string; key: DataKe
 }
 
 /** なぞって風を起こしている間の一文 */
-export function gustLine(o: Observation): { html: string; key: DataKey } {
+/** 今日からいくつ前の日か → 呼び名（0：今日、1：昨日、2：一昨日、それ以上：N日前） */
+export function dayName(daysAgo: number): string {
+  return daysAgo === 0 ? '今日' : daysAgo === 1 ? '昨日' : daysAgo === 2 ? '一昨日' : `${daysAgo}日前`;
+}
+
+export function gustLine(o: Observation, day = '今日'): { html: string; key: DataKey } {
   const today = o.windSpeed < 0.5 ? 'ほぼ無風' : `${windDirName(o.windDirection)}の風${o.windSpeed.toFixed(1)}m/s`;
-  return { key: 'wind', html: `<b>なぞった風</b>で、粒子と分散和音が増えています。少しずつ今日の${today}に戻ります。` };
+  return { key: 'wind', html: `<b>なぞった風</b>で、粒子と分散和音が増えています。少しずつ${day}の${today}に戻ります。` };
 }

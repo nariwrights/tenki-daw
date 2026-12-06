@@ -43,6 +43,24 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; t
 .head-text { flex: 1 1 0; min-width: 0; }
 .place { font-size: 13px; font-weight: 700; display: flex; flex-wrap: wrap; gap: 0 1em; opacity: 0.9; }
 .place span:empty { display: none; }
+/* 日を選ぶ：場所・観測時刻の並びに小さく。押せる高さは上下の余白で取り、見た目の行の高さは変えない */
+.days { display: inline-flex; gap: 14px; pointer-events: auto; }
+.days button {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: 400 13px var(--gothic);
+  text-shadow: inherit;
+  padding: 12px 0;
+  margin: -12px 0;
+  opacity: 0.8;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.2s ease;
+}
+.days button:hover:not(:disabled) { opacity: 1; text-decoration: underline; text-underline-offset: 3px; }
+.days button:disabled { opacity: 0.3; cursor: default; }
+.days button:focus-visible { outline: 1px solid var(--white); outline-offset: 2px; }
 h1 {
   font-family: var(--mincho);
   font-weight: 500;

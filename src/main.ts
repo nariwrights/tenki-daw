@@ -1,9 +1,9 @@
 // 画面のまとめ役：天気を取る → 音の設定に変える → 空を描く → ボタンで再生
 import * as Tone from 'tone';
 import { LOCATION } from './config';
-import { fetchObservation, minutesOf, type Observation } from './weather';
+import { fetchWeek, minutesOf, type Observation } from './weather';
 import { SECTION_NAMES, toMusicParams, type MusicParams } from './mapping';
-import { gustLine, headline, rows, sectionLine, styleLine } from './words';
+import { dateWords, dayName, gustLine, headline, rows, sectionLine, styleLine } from './words';
 import { STYLES, STYLE_ORDER, isStyleId, type StyleId } from './styles';
 import { Engine, MIX_TRACKS, type MixId } from './music';
 import { Sky } from './sky';
@@ -24,6 +24,8 @@ const el = {
   playhead: $('playhead'),
   styles: $('styles'),
   mixer: $('mixer'),
+  prevDay: $<HTMLButtonElement>('prevDay'),
+  nextDay: $<HTMLButtonElement>('nextDay'),
 };
 
 const gust = new Gust();
@@ -53,7 +55,12 @@ sky.roll = {
 };
 let obs: Observation | null = null;
 let params: MusicParams | null = null;
-let built = false;
+/** どの日の設定で曲を組み立て済みか（日を切り替えると組み立て直す） */
+let builtFor: MusicParams | null = null;
+/** 取得した日々（古い順、最後が今日）と、いま選んでいる日 */
+let week: Observation[] = [];
+let dayIdx = 0;
+const daysAgo = () => week.length - 1 - dayIdx;
 let playing = false;
 
 el.place.textContent = LOCATION.name;
@@ -68,7 +75,9 @@ function render(o: Observation, p: MusicParams) {
   // 読点（、）の後ろでだけ折り返す（「風のな／い日」のような切れ方を防ぐ）
   const phrases = (line: string) => line.split(/(?<=、)/).map((t) => `<span class="nw">${escape(t)}</span>`).join('');
   el.headline.innerHTML = `<span>${phrases(h.line1)}</span><br><span>${phrases(h.line2)}</span>`;
-  el.obsTime.textContent = `観測 ${o.time.slice(11, 16)}`;
+  // 今日は観測時刻、過去の日は「昨日・正午の値」のように何の値かを示す
+  el.obsTime.textContent = o.kind === 'now' ? `観測 ${o.time.slice(11, 16)}` : `${dayName(daysAgo())}・正午の値`;
+  renderDayNav();
 
   // 時間軸：日の出〜日の入を4等分
   const rise = minutesOf(o.sunrise);
@@ -82,14 +91,15 @@ function render(o: Observation, p: MusicParams) {
     .join('');
   // いま（観測時刻）の印：横方向が1日の時刻であることを示す
   const nowF = (minutesOf(o.time) - rise) / span;
-  if (nowF >= 0 && nowF <= 1) {
+  if (o.kind === 'now' && nowF >= 0 && nowF <= 1) {
     el.axis.insertAdjacentHTML('beforeend', `<i class="nowmark" style="left:${nowF * 100}%"><em>いま</em></i>`);
   }
 
   renderRows(o, p);
   renderMixer();
 
-  el.now.textContent = `再生すると、今日の観測から作った約${p.seconds}秒の曲がくり返し流れます。空をタップすると音が落ち、横になぞると風が起きます。`;
+  const from = o.kind === 'now' ? '今日の観測' : `${dayName(daysAgo())}（${dateWords(o.date).short}）の天気`;
+  el.now.textContent = `再生すると、${from}から作った約${p.seconds}秒の曲がくり返し流れます。空をタップすると音が落ち、横になぞると風が起きます。`;
 }
 
 let currentSection = 0;
@@ -260,7 +270,7 @@ function setPlaying(on: boolean) {
   playing = on;
   el.play.setAttribute('aria-pressed', String(on));
   el.playLabel.textContent = on ? '止める' : '聴く';
-  el.play.setAttribute('aria-label', on ? '曲を止める' : '今日の曲を聴く');
+  el.play.setAttribute('aria-label', on ? '曲を止める' : `${dayName(daysAgo())}の曲を聴く`);
   el.playIcon.innerHTML = on ? STOP_ICON : PLAY_ICON;
   el.playhead.hidden = !on;
   el.rows.classList.toggle('playing', on);
@@ -356,11 +366,13 @@ function ensureAudio(): Promise<void> {
   preparing ??= (async () => {
     await unlock;
     await resumeAudio();
-    if (!built && params) {
+    // 選んでいる日の曲がまだ準備できていなければ作る（準備中に日を切り替えたら、その日の分を作り直す）
+    while (params && builtFor !== params) {
+      const target = params;
       el.play.disabled = true;
       el.playLabel.textContent = '準備中';
-      await engine.build(params);
-      built = true;
+      await engine.build(target);
+      builtFor = target;
       el.play.disabled = false;
       el.playLabel.textContent = playing ? '止める' : '聴く';
     }
@@ -403,7 +415,7 @@ watchSky(skyCanvas, {
     if (!params || !obs) return;
     gust.add(amount, dir);
     if (playing && !warned && !gustShown && gust.value() > 0.15) {
-      showLine(gustLine(obs));
+      showLine(gustLine(obs, dayName(daysAgo())));
       gustShown = true;
     }
   },
@@ -438,15 +450,40 @@ watchAxis(el.axis, {
 
 if (import.meta.env.DEV) Object.assign(window, { __tenki: { engine, gust, Tone } });
 
+// ---- 日を選ぶ：今日から最大 PAST_DAYS 日前まで ----
+function renderDayNav() {
+  el.prevDay.disabled = dayIdx <= 0;
+  el.nextDay.disabled = dayIdx >= week.length - 1;
+  el.prevDay.setAttribute('aria-label', dayIdx > 0 ? `${dayName(daysAgo() + 1)}の天気の曲にする` : 'これより前の日はありません');
+  el.nextDay.setAttribute('aria-label', dayIdx < week.length - 1 ? `${dayName(daysAgo() - 1)}の天気の曲にする` : 'いまは今日です');
+}
+
+/** i 番目の日（古い順）に切り替える。再生中なら、その日の曲を頭から鳴らし直す */
+async function selectDay(i: number) {
+  if (i < 0 || i >= week.length) return;
+  const wasPlaying = playing;
+  if (playing) {
+    engine.stop();
+    setPlaying(false);
+  }
+  dayIdx = i;
+  obs = week[i];
+  params = toMusicParams(obs);
+  gustShown = false;
+  render(obs, params);
+  sky.setData(obs);
+  el.play.setAttribute('aria-label', `${dayName(daysAgo())}の曲を聴く`);
+  if (wasPlaying) await play();
+}
+el.prevDay.addEventListener('click', () => selectDay(dayIdx - 1));
+el.nextDay.addEventListener('click', () => selectDay(dayIdx + 1));
+
 async function load() {
   try {
-    obs = await fetchObservation();
-    params = toMusicParams(obs);
-    render(obs, params);
-    sky.setData(obs);
+    week = await fetchWeek();
+    await selectDay(week.length - 1);
     el.play.disabled = false;
     el.playLabel.textContent = '聴く';
-    el.play.setAttribute('aria-label', '今日の曲を聴く');
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     el.headline.innerHTML = `<span class="nw-off">天気データを取得できませんでした。</span><span class="err">${escape(msg)}。通信を確認して、ページを再読み込みしてください。</span>`;
