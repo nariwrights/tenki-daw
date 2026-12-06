@@ -3,6 +3,7 @@ import * as Tone from 'tone';
 import { degreeToMidi, type MusicParams } from './mapping';
 import { arpDegree, chimeDegree, chordAtStep, compose, type NoteEvent, type Track } from './score';
 import type { Gust } from './gust';
+import { STYLES, bassHit, motifNote, stepHash, styledTempo, type Style, type StyleId } from './styles';
 
 /**
  * 全体の持ち上げ量とリミッターの上限（dB）。scripts/measure-audio.mjs で実測して合わせる。
@@ -45,6 +46,12 @@ export class Engine {
   /** 楽器ごとの大きさの測定器（メロディ・チャイム・アルペジオの釣り合いの点検用） */
   private voiceMeters: Record<'melody' | 'chime' | 'arp', Tone.Meter> | null = null;
   arpCount = 0;
+  /** いまのスタイル（味付け層）。再生中に切り替えると、次の小節の頭から変わる */
+  style: Style = STYLES.standard;
+  private pendingStyle: Style | null = null;
+  /** スタイルが実際に切り替わった瞬間に呼ばれる（画面の一文・表示の更新用） */
+  onStyle: (s: Style) => void = () => {};
+  private applyStyleAt?: (s: Style, time: number) => void;
 
   constructor(gust?: Gust) {
     this.gust = gust;
@@ -83,15 +90,20 @@ export class Engine {
     // 層ごとの音量つまみ（元の音／残響へ送る分）。ソロ確認（?solo=melody など）で使う
     this.dry = {};
     this.wet = {};
-    const reverbReturn = new Tone.Gain(1).connect(bus);
+    // スタイルの味付け：曲の層だけが通る道。こもらせフィルター → テープの揺れ → bus。
+    // 触った音（チャイム・アルペジオ）はここを通さず bus へ直接送り、どのスタイルでも埋もれないようにする
+    const wobble = new Tone.Vibrato({ frequency: 0.55, depth: 0.12, wet: 0 }).connect(bus);
+    const colour = new Tone.Filter({ type: 'lowpass', frequency: 18000, rolloff: -12, Q: 0.5 }).connect(wobble);
+    const songBus = new Tone.Gain(1).connect(colour);
+    const reverbReturn = new Tone.Gain(1).connect(songBus);
     this.dry.reverb = reverbReturn;
     const reverbTone = new Tone.Filter({ type: 'lowpass', frequency: 1800, rolloff: -12, Q: 0.5 }).connect(reverbReturn);
     const reverb = new Tone.Reverb({ decay: p.reverbDecay, wet: 1, preDelay: 0.03 }).connect(reverbTone);
     await reverb.ready;
     const send = new Tone.Gain(p.reverbWet * 1.4).connect(reverb);
     const layerNodes: Tone.ToneAudioNode[] = [reverbReturn];
-    const out = <N extends Tone.ToneAudioNode>(n: N, name: string, reverbToo = true): N => {
-      const d = new Tone.Gain(1).connect(bus);
+    const out = <N extends Tone.ToneAudioNode>(n: N, name: string, reverbToo = true, to: Tone.ToneAudioNode = songBus): N => {
+      const d = new Tone.Gain(1).connect(to);
       n.connect(d);
       this.dry[name] = d;
       layerNodes.push(d);
@@ -126,7 +138,9 @@ export class Engine {
     // メロディ：丸い電子ピアノのような音（浅いFM）。音と音のあいだを少しすべらせ、急がない歌い方に。
     // 以前は変調が深く（1.3）立ち上がりも速かったため、1音ごとに 2〜8kHz が一瞬強く出て、
     // イヤホンでチリチリ（シャリシャリ）と聞こえていた（scripts/measure-melody.mjs で確認）
-    const melodyTone = new Tone.Filter({ type: 'lowpass', frequency: 2400, rolloff: -12, Q: 0.5 }).connect(vibrato);
+    // スタイルのこだま（テクノ）：付点8分で拍に乗る。ふだんは0
+    const styleEcho = new Tone.FeedbackDelay({ delayTime: '8n.', feedback: 0.3, wet: 0 }).connect(vibrato);
+    const melodyTone = new Tone.Filter({ type: 'lowpass', frequency: 2400, rolloff: -12, Q: 0.5 }).connect(styleEcho);
     const melody = new Tone.FMSynth({
       harmonicity: 1,
       modulationIndex: 0.5,
@@ -147,9 +161,14 @@ export class Engine {
     // ハイハット：シャリシャリさせない。高音を落とした柔らかいノイズを小さく
     const hatTone = out(new Tone.Filter({ type: 'lowpass', frequency: 3200, rolloff: -12 }), 'hat');
     const hat = new Tone.NoiseSynth({ noise: { type: 'pink' }, envelope: { attack: 0.003, decay: 0.07, sustain: 0 }, volume: -22 }).connect(hatTone);
+    // スネア（スタイル用）：短い胴鳴り＋高音を丸めた雑音。シャリシャリさせないよう 2.4kHz から上を落とす
+    const snareTone = out(new Tone.Filter({ type: 'lowpass', frequency: 2400, rolloff: -12, Q: 0.5 }), 'snare');
+    const snareNoise = new Tone.NoiseSynth({ noise: { type: 'pink' }, envelope: { attack: 0.002, decay: 0.16, sustain: 0 }, volume: -15 }).connect(snareTone);
+    const snareBody = new Tone.MembraneSynth({ pitchDecay: 0.02, octaves: 2, envelope: { attack: 0.002, decay: 0.12, sustain: 0 }, volume: -16 }).connect(snareTone);
 
     // 空をタップしたときのチャイム：鐘のような音。8分音符の間隔で2〜3回こだまする（こだまも拍に乗る）
-    const echo = out(new Tone.FeedbackDelay({ delayTime: '8n', feedback: 0.28, wet: 0.3 }), 'chime');
+    // 触った音はスタイルの味付けを通さない（bus へ直接）
+    const echo = out(new Tone.FeedbackDelay({ delayTime: '8n', feedback: 0.28, wet: 0.3 }), 'chime', true, bus);
     // 金属的な響きを抑えた、丸い鐘（倍音比を2に、変調を浅く短く）
     const chimeSynth = new Tone.PolySynth(Tone.FMSynth, {
       harmonicity: 2,
@@ -167,7 +186,7 @@ export class Engine {
       oscillator: { type: 'sine' },
       envelope: { attack: 0.008, decay: 0.26, sustain: 0, release: 0.3 },
       volume: ARP_DB,
-    }), 'arp');
+    }), 'arp', true, bus);
 
     const vm = () => new Tone.Meter({ smoothing: 0.6 });
     this.voiceMeters = { melody: vm(), chime: vm(), arp: vm() };
@@ -178,7 +197,7 @@ export class Engine {
     this.pad = pad;
     this.meter = meter;
     this.chimeSynth = chimeSynth;
-    this.nodes = [meter, clip, limiter, makeup, comp, warmth, bus, reverbTone, reverb, send, hatTone, melodyTone, padFilter, vibrato, pad, bass, melody, rain, kick, hat, echo, chimeSynth, arpSynth, ...Object.values(this.voiceMeters), ...layerNodes];
+    this.nodes = [meter, clip, limiter, makeup, comp, warmth, bus, wobble, colour, songBus, styleEcho, snareTone, snareNoise, snareBody, reverbTone, reverb, send, hatTone, melodyTone, padFilter, vibrato, pad, bass, melody, rain, kick, hat, echo, chimeSynth, arpSynth, ...Object.values(this.voiceMeters), ...layerNodes];
     // 鳴らした音の高さの範囲（点検用）
     this.noteRange = {};
     for (const step of score)
@@ -219,6 +238,23 @@ export class Engine {
     this.total = total;
     const ticksPer16 = T.PPQ / 4;
     const sectionLen = p.barsPerSection * 16;
+
+    // スタイルを掛ける：テンポ・音色・エフェクト。time（再生中は次の小節の頭）に効かせる
+    this.applyStyleAt = (s, time) => {
+      this.style = s;
+      T.bpm.setValueAtTime(styledTempo(p, s), time);
+      colour.frequency.setValueAtTime(s.colourHz, time);
+      wobble.wet.setValueAtTime(s.wobble, time);
+      styleEcho.wet.setValueAtTime(s.echo, time);
+      melody.volume.setValueAtTime(s.melodyDb, time);
+      padFilter.baseFrequency = s.padFilterHz;
+      pad.set(s.pad as never);
+      bass.set(s.bassSynth as never);
+      kick.set(s.kick as never);
+      Tone.getDraw().schedule(() => this.onStyle(s), time);
+    };
+    this.applyStyleAt(this.style, Tone.now());
+
     this.loop = new Tone.Loop((time) => {
       const tStep = Math.round(T.getTicksAtTime(time) / ticksPer16);
       // 時間軸で選ばれた場所へ、次の拍の頭で移る（リズムを途切れさせない）
@@ -230,7 +266,46 @@ export class Engine {
       }
       this.announce = false;
       const step = mod(tStep + this.offset, total);
-      for (const e of score[step]) this.synths![e.track].trigger(e, time);
+      const sib = step % 16;
+      // スタイルの切り替えは、次の小節の頭から
+      if (this.pendingStyle && sib === 0) {
+        this.applyStyleAt!(this.pendingStyle, time);
+        this.pendingStyle = null;
+      }
+      const st = this.style;
+      const section = Math.floor(step / sectionLen);
+      const chord = chordAtStep(p, step);
+      // 跳ね（ヒップホップ・ローファイ）：裏の8分を少し遅らせる
+      const t = sib % 4 === 2 && st.swing > 0 ? time + st.swing * (15 / T.bpm.getValueAtTime(time)) : time;
+
+      // 土台の楽譜（天気から作った曲）に、スタイルの味付けを重ねて鳴らす
+      for (const e of score[step]) {
+        if (e.track === 'kick' || e.track === 'hat') {
+          if (st.drums === 'score') this.synths![e.track].trigger(e, t);
+        } else if (e.track === 'bass') {
+          if (st.bass === 'score') this.synths!.bass.trigger(e, t);
+        } else if (e.track === 'melody') {
+          if (st.melody === 'score' && stepHash(step) < st.melodyKeep) this.synths!.melody.trigger(e, t);
+        } else if (e.track === 'pad' && st.pad7th) {
+          this.synths!.pad.trigger({ ...e, midi: [...e.midi, degreeToMidi(p, chord + 6, 4)] }, t);
+        } else this.synths![e.track].trigger(e, t);
+      }
+      if (st.melody === 'motif') {
+        const m = motifNote(p, chord, sib);
+        if (m !== null) melody.triggerAttackRelease(freq(m), '16n', t, sib === 0 ? 0.7 : 0.55);
+      }
+      const bh = bassHit(st.bass, section, sib, chord);
+      if (bh) bass.triggerAttackRelease(freq(degreeToMidi(p, bh.deg, 2)), bh.dur, t, bh.vel);
+      if (st.drums !== 'score') {
+        for (const h of st.drums(section, sib, Math.floor(step / 16))) {
+          if (h.kind === 'kick') kick.triggerAttackRelease('A1', '8n', t, h.vel);
+          else if (h.kind === 'hat') hat.triggerAttackRelease('16n', t, h.vel);
+          else {
+            snareNoise.triggerAttackRelease('16n', t, h.vel);
+            snareBody.triggerAttackRelease('G2', '16n', t, h.vel);
+          }
+        }
+      }
       if (announce || step % sectionLen === 0) {
         const section = Math.floor(step / sectionLen);
         Tone.getDraw().schedule(() => this.onSection(section), time);
@@ -239,8 +314,8 @@ export class Engine {
       const g = this.gust?.value() ?? 0;
       // 空の粒子は風の強さに比例して増える（sky.ts）。音も同じく、風の強さに比例して鳴る確率と強さが増す
       if (g > 0.04 && Math.random() < Math.min(1, g * 1.2)) {
-        const deg = arpDegree(chordAtStep(p, step), this.arpIndex++, this.gust!.dir);
-        arpSynth.triggerAttackRelease(freq(degreeToMidi(p, deg, 5)), '16n', time, 0.3 + g * 0.7);
+        const deg = arpDegree(chord, this.arpIndex++, this.gust!.dir);
+        arpSynth.triggerAttackRelease(freq(degreeToMidi(p, deg, 5)), '16n', t, 0.3 + g * 0.7);
         this.arpCount++;
       }
     }, '16n');
@@ -258,6 +333,18 @@ export class Engine {
     this.announce = true;
     this.loop?.start(0);
     T.start('+0.05');
+  }
+
+  /** スタイルを選ぶ。再生中なら次の小節の頭から、止まっていればすぐに変わる */
+  setStyle(id: StyleId) {
+    const s = STYLES[id];
+    if (this.playing && this.applyStyleAt) {
+      this.pendingStyle = s;
+    } else {
+      this.pendingStyle = null;
+      this.style = s;
+      this.applyStyleAt?.(s, Tone.now());
+    }
   }
 
   get playing(): boolean {
