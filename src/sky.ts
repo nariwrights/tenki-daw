@@ -3,6 +3,7 @@
 // 風の粒子は実際の風向・風速で流れ、雲は雲量の多い時刻ほど多く置く。
 import { seededRandom, norm, clamp } from './mapping';
 import { Observation, hourlyAt, minutesOf } from './weather';
+import type { Gust } from './gust';
 
 type RGB = [number, number, number];
 const hex = (h: string): RGB => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as RGB;
@@ -28,6 +29,7 @@ function clearSky(x: number): RGB {
 }
 
 interface Particle { x: number; y: number; life: number }
+interface Drop { x: number; y: number; t0: number }
 interface Cloud { x: number; y: number; r: number; puffs: { dx: number; dy: number; r: number }[] }
 
 export class Sky {
@@ -37,6 +39,11 @@ export class Sky {
   private dpr = 1;
   private obs: Observation | null = null;
   private parts: Particle[] = [];
+  /** なぞった風で一時的に増える粒子（ふだんは描かない） */
+  private extra: Particle[] = [];
+  private drops: Drop[] = [];
+  /** なぞった風。強いほど粒子が増え、なぞった向きに速く流れる */
+  gust?: Gust;
   private clouds: Cloud[] = [];
   private gradientStops: [number, string][] = [];
   private flow = { x: 0.7, y: 0.7, speed: 0.3 };
@@ -67,11 +74,19 @@ export class Sky {
     tick();
   }
 
+  /** チャイムが鳴った場所に、雨粒が落ちて広がる波紋を描く（x, y は画面上の位置 px） */
+  drop(x: number, y: number) {
+    if (this.reduce) return;
+    this.drops.push({ x: x * this.dpr, y: y * this.dpr, t0: performance.now() });
+    if (this.drops.length > 40) this.drops.shift();
+  }
+
   private resize() {
     this.dpr = Math.min(devicePixelRatio || 1, 2);
     this.W = this.canvas.width = Math.round(innerWidth * this.dpr);
     this.H = this.canvas.height = Math.round(innerHeight * this.dpr);
     this.parts = Array.from({ length: Math.round((innerWidth * innerHeight) / 4500) }, () => this.newParticle(true));
+    this.extra = Array.from({ length: this.parts.length * 2 }, () => this.newParticle(true));
     this.layoutClouds();
     if (this.reduce) this.draw();
   }
@@ -152,7 +167,14 @@ export class Sky {
     ctx.fillRect(0, 0, W, H);
 
     if (!this.obs) return;
-    const { x: fx, y: fy, speed } = this.flow;
+    // なぞった風を、今日の風に重ねる（強いほど、なぞった向きへ速く流れる）
+    const gu = this.gust?.value() ?? 0;
+    let fx = this.flow.x * (1 - gu) + (this.gust?.dir ?? 1) * gu;
+    let fy = this.flow.y * (1 - gu);
+    const fl = Math.hypot(fx, fy) || 1;
+    fx /= fl;
+    fy /= fl;
+    const speed = this.flow.speed * (1 + gu * 2) + gu * 5;
     const sp = speed * this.dpr;
 
     // 雲
@@ -197,7 +219,8 @@ export class Sky {
     ctx.lineWidth = 1.2 * this.dpr;
     ctx.beginPath();
     const len = (4 + speed * 6) * this.dpr;
-    for (const p of this.parts) {
+    const live = gu > 0 ? this.parts.concat(this.extra.slice(0, Math.round(this.extra.length * gu))) : this.parts;
+    for (const p of live) {
       const wob = Math.sin((p.x + p.y) * 0.004 + p.life * 0.02) * 0.25;
       const dx = fx + wob * fy;
       const dy = fy - wob * fx;
@@ -211,5 +234,28 @@ export class Sky {
       }
     }
     ctx.stroke();
+
+    // チャイムの雨粒：短い線が少し落ち、落ちた所から輪が広がって消える
+    const now = performance.now();
+    this.drops = this.drops.filter((d) => now - d.t0 < 1600);
+    ctx.lineWidth = 1.2 * this.dpr;
+    for (const d of this.drops) {
+      const age = (now - d.t0) / 1000;
+      if (age < 0.35) {
+        const k = age / 0.35;
+        ctx.strokeStyle = `rgba(255,255,255,${0.85 * (1 - k * 0.5)})`;
+        ctx.beginPath();
+        ctx.moveTo(d.x, d.y + (k * 28 - 14) * this.dpr);
+        ctx.lineTo(d.x, d.y + (k * 28 - 2) * this.dpr);
+        ctx.stroke();
+      }
+      const ring = Math.max(0, age - 0.25) / 1.35;
+      if (ring > 0 && ring < 1) {
+        ctx.strokeStyle = `rgba(255,255,255,${0.7 * (1 - ring)})`;
+        ctx.beginPath();
+        ctx.ellipse(d.x, d.y + 14 * this.dpr, (6 + ring * 46) * this.dpr, (2 + ring * 14) * this.dpr, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
   }
 }

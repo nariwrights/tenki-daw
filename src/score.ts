@@ -73,3 +73,36 @@ export function compose(p: MusicParams): NoteEvent[][] {
   }
   return score;
 }
+
+// ---- 空を触ったときの音（フェーズ2）。どれも「その瞬間の和音の音」だけを選ぶので、曲から浮かない ----
+
+/** 楽譜の位置（16分音符の番号）から、その小節の和音（音階の何段目か）を返す */
+export function chordAtStep(p: Pick<MusicParams, 'progression'>, step: number): number {
+  const bar = Math.floor(Math.max(0, step) / 16);
+  return p.progression[bar % p.progression.length];
+}
+
+/** 和音の音（根音・3度・5度）を、low〜high 段の範囲で並べる */
+export function chordTones(chord: number, low = 0, high = 14): number[] {
+  const out: number[] = [];
+  for (let d = chord - 7; d <= high + 7; d++) {
+    const rel = (((d - chord) % 7) + 7) % 7;
+    if ((rel === 0 || rel === 2 || rel === 4) && d >= low && d <= high) out.push(d);
+  }
+  return out;
+}
+
+/** タップの高さ（0=画面の下、1=上）→ チャイムの段。高いところほど高い音、和音の音にだけ吸い付く */
+export function chimeDegree(chord: number, height: number): number {
+  const target = Math.min(1, Math.max(0, height)) * 14;
+  const tones = chordTones(chord, 0, 14);
+  return tones.reduce((a, b) => (Math.abs(b - target) < Math.abs(a - target) ? b : a));
+}
+
+/** 風のアルペジオ：i 番目の音の段。右になぞると上り、左になぞると下り */
+export function arpDegree(chord: number, i: number, dir: 1 | -1): number {
+  const tones = chordTones(chord, 0, 11);
+  const n = tones.length;
+  const k = ((i % n) + n) % n;
+  return dir === 1 ? tones[k] : tones[n - 1 - k];
+}

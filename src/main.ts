@@ -2,10 +2,12 @@
 import * as Tone from 'tone';
 import { LOCATION } from './config';
 import { fetchObservation, minutesOf, type Observation } from './weather';
-import { toMusicParams, type MusicParams } from './mapping';
-import { headline, rows, sectionLine } from './words';
+import { SECTION_NAMES, toMusicParams, type MusicParams } from './mapping';
+import { gustLine, headline, rows, sectionLine } from './words';
 import { Engine } from './music';
 import { Sky } from './sky';
+import { Gust } from './gust';
+import { watchAxis, watchSky } from './touch';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const el = {
@@ -21,9 +23,12 @@ const el = {
   playhead: $('playhead'),
 };
 
-const sky = new Sky($<HTMLCanvasElement>('sky'));
+const gust = new Gust();
+const skyCanvas = $<HTMLCanvasElement>('sky');
+const sky = new Sky(skyCanvas);
+sky.gust = gust;
 sky.start();
-const engine = new Engine();
+const engine = new Engine(gust);
 let obs: Observation | null = null;
 let params: MusicParams | null = null;
 let built = false;
@@ -63,16 +68,22 @@ function render(o: Observation, p: MusicParams) {
     .map((r) => `<div data-key="${r.key}"><dt>${escape(r.data)}</dt><dd>${escape(r.sound)}<small>${escape(r.why)}</small></dd></div>`)
     .join('');
 
-  el.now.textContent = `再生すると、今日の観測から作った約${p.seconds}秒の曲がくり返し流れます。`;
+  el.now.textContent = `再生すると、今日の観測から作った約${p.seconds}秒の曲がくり返し流れます。空をタップすると音が落ち、横になぞると風が起きます。`;
 }
 
 let currentSection = 0;
-function showSection(i: number) {
-  currentSection = i;
-  if (!obs || !params) return;
-  const line = sectionLine(i, obs, params);
+let gustShown = false;
+function showLine(line: { html: string; key: string }) {
   el.now.innerHTML = line.html;
   el.rows.querySelectorAll<HTMLElement>('[data-key]').forEach((d) => d.classList.toggle('active', d.dataset.key === line.key));
+}
+function showSection(i: number) {
+  currentSection = i;
+  el.axis.setAttribute('aria-valuenow', String(i));
+  el.axis.setAttribute('aria-valuetext', SECTION_NAMES[i] ?? '');
+  // 風を起こしている間は風の一文を優先し、収まったら場面の一文に戻す
+  if (!obs || !params || gustShown) return;
+  showLine(sectionLine(i, obs, params));
 }
 engine.onSection = showSection;
 
@@ -104,14 +115,24 @@ function audioAlive(): boolean {
 function trackPlayhead() {
   if (!playing) return;
   const pad = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--pad')) || 32;
-  const x = pad + engine.progress() * (innerWidth - pad * 2);
+  // 時間軸をなぞっている間は、指の位置に線を置く（実際の移動は次の拍の頭）
+  const x = pad + (scrubF ?? engine.progress()) * (innerWidth - pad * 2);
   // 実際に出ている音の大きさで、再生位置の線の太さが変わる（音が出ていれば拍に合わせて脈打つ）
   const level = audioAlive() ? engine.level() : 0;
   const w = reduceMotion.matches ? 1 : 1 + Math.min(level * 2.2, 1) * 3;
   el.playhead.style.transform = `translateX(${x}px) scaleX(${w.toFixed(2)})`;
   el.playhead.style.opacity = String(0.55 + Math.min(level * 2, 1) * 0.45);
   watchSilence(level);
+  watchGust();
   requestAnimationFrame(trackPlayhead);
+}
+
+// 風の一文は「なぞっている時」に出し（wind の処理）、風が収まったら場面の一文に戻す
+function watchGust() {
+  if (gustShown && gust.value() < 0.05) {
+    gustShown = false;
+    showSection(currentSection);
+  }
 }
 
 // 再生中なのに出力が3秒以上ゼロのままなら、確認のお願いを一文の場所に出す
@@ -149,6 +170,39 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && playing) void resumeAudio();
 });
 
+/** 音の出口を開け、曲の準備をする。タップなどの操作の中で呼ぶ（ブラウザは操作なしで音を出せない） */
+let preparing: Promise<void> | null = null;
+function ensureAudio(): Promise<void> {
+  // iPhone の Safari：消音スイッチがオンでも、音楽再生として鳴らせるようにする（対応ブラウザのみ）
+  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (session) session.type = 'playback';
+  const unlock = Tone.start(); // await より前に呼ぶ
+  preparing ??= (async () => {
+    await unlock;
+    await resumeAudio();
+    if (!built && params) {
+      el.play.disabled = true;
+      el.playLabel.textContent = '準備中';
+      await engine.build(params);
+      built = true;
+      el.play.disabled = false;
+      el.playLabel.textContent = playing ? '止める' : '聴く';
+    }
+  })().finally(() => (preparing = null));
+  return preparing;
+}
+
+async function play(fromStep = 0) {
+  await ensureAudio();
+  if (playing) return;
+  engine.start(fromStep);
+  startedAt = performance.now();
+  silentSince = 0;
+  warned = false;
+  setPlaying(true);
+  requestAnimationFrame(trackPlayhead);
+}
+
 el.play.addEventListener('click', async () => {
   if (!params) return;
   if (playing) {
@@ -156,26 +210,57 @@ el.play.addEventListener('click', async () => {
     setPlaying(false);
     return;
   }
-  // iPhone の Safari：消音スイッチがオンでも、音楽再生として鳴らせるようにする（対応ブラウザのみ）
-  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
-  if (session) session.type = 'playback';
-  // ブラウザは操作なしで音を出せないので、このタップで音の出口を開ける（await より前に呼ぶ）
-  await Tone.start();
-  await resumeAudio();
-  if (!built) {
-    el.play.disabled = true;
-    el.playLabel.textContent = '準備中';
-    await engine.build(params);
-    built = true;
-    el.play.disabled = false;
-  }
-  engine.start();
-  startedAt = performance.now();
-  silentSince = 0;
-  warned = false;
-  setPlaying(true);
-  requestAnimationFrame(trackPlayhead);
+  await play();
 });
+
+// ---- 空を触る（フェーズ2） ----
+watchSky(skyCanvas, {
+  // タップ：その高さの音程のチャイム。再生中は次の16分音符の頭で、その時の和音の音で鳴る
+  tap: async (x, y) => {
+    if (!params) return;
+    await ensureAudio();
+    const log = engine.chime(1 - y / innerHeight);
+    if (log) Tone.getDraw().schedule(() => sky.drop(x, y), log.time);
+  },
+  // 横になぞる：風。粒子とアルペジオが増え、時間とともに今日の風に戻る
+  wind: (amount, dir) => {
+    if (!params || !obs) return;
+    gust.add(amount, dir);
+    if (playing && !warned && !gustShown && gust.value() > 0.15) {
+      showLine(gustLine(obs));
+      gustShown = true;
+    }
+  },
+});
+
+// 時間軸をなぞる：5つの場面の間を移動する。止まっていれば、その場所から再生を始める
+let scrubF: number | null = null;
+watchAxis(el.axis, {
+  scrub: async (f, phase) => {
+    if (!params || !obs) return;
+    scrubF = phase === 'end' ? null : f;
+    // 時間軸の操作ははっきりした意思なので、風の一文より場面の一文を優先する
+    gustShown = false;
+    showSection(engine.sectionAt(f));
+    if (!playing) {
+      if (phase === 'start') await play(engine.stepAt(f));
+      return;
+    }
+    engine.jumpTo(f);
+  },
+  step: async (delta) => {
+    if (!params) return;
+    const n = SECTION_NAMES.length;
+    const target = delta === 'first' ? 0 : delta === 'last' ? n - 1 : Math.min(n - 1, Math.max(0, currentSection + delta));
+    const f = (target + 0.001) / n;
+    gustShown = false;
+    showSection(target);
+    if (!playing) await play(engine.stepAt(f));
+    else engine.jumpTo(f);
+  },
+});
+
+if (import.meta.env.DEV) Object.assign(window, { __tenki: { engine, gust } });
 
 async function load() {
   try {

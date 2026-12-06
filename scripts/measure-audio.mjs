@@ -2,96 +2,14 @@
 // 使い方：開発サーバーを起動した状態で
 //   node scripts/measure-audio.mjs [URL] [測る秒数] [天気]
 //   天気を付けると、天気APIの返事をにせの値に差し替えて測る：cold / storm / hot
-// しくみ：ページが読み込まれる前に、ブラウザの「最終出力（destination）」へ
-// つながる線を横取りして測定器（AnalyserNode）にも分岐させる。
-// アプリ本体には手を入れないので、修正前後を同じ方法で比べられる。
-import { chromium } from 'playwright-core';
+// しくみは scripts/lib.mjs を参照（音の最終出力に測定器を横付けする）。
+import { openPage } from './lib.mjs';
 
 const url = process.argv[2] ?? 'http://localhost:5173/';
 const seconds = Number(process.argv[3] ?? 20);
 const preset = process.argv[4];
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const { browser, page } = await openPage({ url, preset });
 
-const browser = await chromium.launch({
-  executablePath: CHROME,
-  headless: true,
-  // 実際のブラウザと同じ「操作がないと音を出せない」制限をかけたまま試す
-  args: ['--autoplay-policy=user-gesture-required'],
-});
-const page = await browser.newPage({ viewport: { width: 375, height: 760 } });
-page.on('pageerror', (e) => console.log('[ページのエラー]', e.message));
-page.on('console', (m) => m.type() === 'error' && console.log('[console.error]', m.text()));
-
-await page.addInitScript(() => {
-  const orig = AudioNode.prototype.connect;
-  AudioNode.prototype.connect = function (dest, ...rest) {
-    if (dest instanceof AudioDestinationNode) {
-      const ctx = this.context;
-      if (!ctx.__meter) {
-        const an = ctx.createAnalyser();
-        an.fftSize = 4096;
-        ctx.__meter = an;
-        (window.__meters ??= []).push({ an, ctx });
-      }
-      orig.call(this, ctx.__meter);
-    }
-    return orig.call(this, dest, ...rest);
-  };
-  // 1回測る：RMS（平均的な大きさ）とピーク（瞬間最大）を dBFS で返す。0 dBFS が上限
-  window.__sample = () => {
-    // 使い捨ての確認用コンテキストは除き、閉じていない最新のものを測る
-    const m = (window.__meters ?? []).filter((x) => x.ctx.state !== 'closed').at(-1) ?? window.__meters?.at(-1);
-    if (!m) return null;
-    const an = m.an;
-    const buf = new Float32Array(an.fftSize);
-    an.getFloatTimeDomainData(buf);
-    let sum = 0;
-    let peak = 0;
-    for (const v of buf) {
-      sum += v * v;
-      peak = Math.max(peak, Math.abs(v));
-    }
-    const db = (x) => (x > 0 ? 20 * Math.log10(x) : -Infinity);
-    // 帯域ごとのエネルギー：スマホ・ノートPCのスピーカーは 250Hz 未満をほとんど鳴らせない
-    const spec = new Float32Array(an.frequencyBinCount);
-    an.getFloatFrequencyData(spec);
-    const hz = m.ctx.sampleRate / an.fftSize;
-    let low = 0;
-    let high = 0;
-    spec.forEach((d, i) => {
-      const p = 10 ** (d / 10);
-      if (i * hz < 250) low += p;
-      else high += p;
-    });
-    const share = high / (low + high || 1);
-    return { rms: db(Math.sqrt(sum / buf.length)), peak: db(peak), share, state: m.ctx.state, t: m.ctx.currentTime };
-  };
-});
-
-// 極端な天気の見本（Open-Meteo と同じ形の返事を作る）
-const PRESETS = {
-  cold: { temperature_2m: -5, relative_humidity_2m: 25, pressure_msl: 1036, cloud_cover: 0, wind_speed_10m: 0, wind_direction_10m: 0, precipitation: 0, weather_code: 0 },
-  storm: { temperature_2m: 8, relative_humidity_2m: 99, pressure_msl: 982, cloud_cover: 100, wind_speed_10m: 16, wind_direction_10m: 200, precipitation: 14, weather_code: 65 },
-  hot: { temperature_2m: 37, relative_humidity_2m: 85, pressure_msl: 1008, cloud_cover: 45, wind_speed_10m: 4, wind_direction_10m: 230, precipitation: 0, weather_code: 2 },
-};
-if (preset) {
-  const cur = PRESETS[preset];
-  if (!cur) throw new Error(`天気の名前が違います: ${preset}`);
-  await page.route('https://api.open-meteo.com/**', (route) =>
-    route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        current: { time: '2026-12-05T12:00', ...cur },
-        hourly: { time: [], temperature_2m: Array.from({ length: 24 }, (_, h) => cur.temperature_2m - 4 + Math.sin((h - 6) / 4) * 4), cloud_cover: Array(24).fill(cur.cloud_cover) },
-        daily: { sunrise: ['2026-12-05T06:50'], sunset: ['2026-12-05T16:47'] },
-      }),
-    }),
-  );
-  console.log(`天気を「${preset}」に差し替えて測ります`);
-}
-
-await page.goto(url);
-await page.waitForFunction(() => !document.querySelector('#play')?.disabled, null, { timeout: 20000 });
 const info = await page.evaluate(() => ({
   headline: document.querySelector('#headline')?.textContent,
   rows: [...document.querySelectorAll('#rows > div')].map((d) => d.textContent?.replace(/\s+/g, ' ')),

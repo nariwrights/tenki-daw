@@ -1,10 +1,20 @@
 // Tone.js で曲を鳴らす。楽譜は score.ts の compose() で先に全部作っておく。
 import * as Tone from 'tone';
-import type { MusicParams } from './mapping';
-import { compose, type NoteEvent, type Track } from './score';
+import { degreeToMidi, type MusicParams } from './mapping';
+import { arpDegree, chimeDegree, chordAtStep, compose, type NoteEvent, type Track } from './score';
+import type { Gust } from './gust';
 
 /** 全体の持ち上げ量（dB）。scripts/measure-audio.mjs で実測し、平均 -13 dBFS 前後・ピーク 0 dBFS 未満になるよう合わせた */
 const MASTER_GAIN_DB = 3;
+
+/** チャイムとアルペジオの音量（dB）。scripts/measure-touch.mjs で本編と比べて合わせる */
+const CHIME_DB = -3;
+const ARP_DB = -13;
+
+const mod = (a: number, n: number) => ((a % n) + n) % n;
+
+/** タップで鳴らしたチャイムの記録（点検用）：鳴った時刻の拍のずれと、音の高さ */
+export interface ChimeLog { time: number; tickOffset: number; midi: number; chord: number; quantized: boolean }
 
 export class Engine {
   private nodes: Tone.ToneAudioNode[] = [];
@@ -12,8 +22,25 @@ export class Engine {
   private synths?: Record<Track, { trigger: (e: NoteEvent, time: number) => void }>;
   private pad?: Tone.PolySynth;
   private meter?: Tone.Meter;
+  private chimeSynth?: Tone.PolySynth<Tone.FMSynth>;
+  private total = 1;
+  /** 楽譜の読み位置のずらし量（16分音符いくつ分）。時間軸をなぞると変わる */
+  private offset = 0;
+  private pendingJump: number | null = null;
+  private announce = false;
+  private arpIndex = 0;
   params?: MusicParams;
   onSection: (i: number) => void = () => {};
+  /** なぞった風。強いほどアルペジオが増える */
+  gust?: Gust;
+  readonly chimes: ChimeLog[] = [];
+  /** 楽器ごとの大きさの測定器（メロディ・チャイム・アルペジオの釣り合いの点検用） */
+  private voiceMeters: Record<'melody' | 'chime' | 'arp', Tone.Meter> | null = null;
+  arpCount = 0;
+
+  constructor(gust?: Gust) {
+    this.gust = gust;
+  }
 
   async build(p: MusicParams) {
     this.dispose();
@@ -74,9 +101,35 @@ export class Engine {
     const kick = out(new Tone.MembraneSynth({ pitchDecay: 0.04, octaves: 5, envelope: { attack: 0.001, decay: 0.35, sustain: 0 }, volume: -10 }), false);
     const hat = out(new Tone.NoiseSynth({ noise: { type: 'pink' }, envelope: { attack: 0.001, decay: 0.05, sustain: 0 }, volume: -24 }));
 
+    // 空をタップしたときのチャイム：鐘のような音。8分音符の間隔で2〜3回こだまする（こだまも拍に乗る）
+    const echo = out(new Tone.FeedbackDelay({ delayTime: '8n', feedback: 0.28, wet: 0.3 }));
+    const chimeSynth = new Tone.PolySynth(Tone.FMSynth, {
+      harmonicity: 3.01,
+      modulationIndex: 6,
+      oscillator: { type: 'sine' },
+      modulation: { type: 'sine' },
+      envelope: { attack: 0.002, decay: 1.4, sustain: 0, release: 1.2 },
+      modulationEnvelope: { attack: 0.002, decay: 0.5, sustain: 0, release: 0.5 },
+      volume: CHIME_DB,
+    }).connect(echo);
+    chimeSynth.maxPolyphony = 12;
+    // なぞった風のアルペジオ：短くはじく音
+    const arpSynth = out(new Tone.Synth({
+      oscillator: { type: 'triangle' },
+      envelope: { attack: 0.004, decay: 0.16, sustain: 0, release: 0.2 },
+      volume: ARP_DB,
+    }));
+
+    const vm = () => new Tone.Meter({ smoothing: 0.6 });
+    this.voiceMeters = { melody: vm(), chime: vm(), arp: vm() };
+    melody.connect(this.voiceMeters.melody);
+    chimeSynth.connect(this.voiceMeters.chime);
+    arpSynth.connect(this.voiceMeters.arp);
+
     this.pad = pad;
     this.meter = meter;
-    this.nodes = [meter, clip, limiter, makeup, comp, bus, reverb, send, padFilter, vibrato, pad, bass, melody, rain, kick, hat];
+    this.chimeSynth = chimeSynth;
+    this.nodes = [meter, clip, limiter, makeup, comp, bus, reverb, send, padFilter, vibrato, pad, bass, melody, rain, kick, hat, echo, chimeSynth, arpSynth, ...Object.values(this.voiceMeters)];
     const freq = (m: number) => Tone.Frequency(m, 'midi').toFrequency();
     this.synths = {
       pad: { trigger: (e, t) => pad.triggerAttackRelease(e.midi.map(freq), e.dur, t, e.vel) },
@@ -88,13 +141,31 @@ export class Engine {
     };
 
     const total = score.length;
+    this.total = total;
     const ticksPer16 = T.PPQ / 4;
+    const sectionLen = p.barsPerSection * 16;
     this.loop = new Tone.Loop((time) => {
-      const step = Math.round(T.getTicksAtTime(time) / ticksPer16) % total;
+      const tStep = Math.round(T.getTicksAtTime(time) / ticksPer16);
+      // 時間軸で選ばれた場所へ、次の拍の頭で移る（リズムを途切れさせない）
+      let announce = this.announce;
+      if (this.pendingJump !== null && tStep % 4 === 0) {
+        this.offset = mod(this.pendingJump - tStep, total);
+        this.pendingJump = null;
+        announce = true;
+      }
+      this.announce = false;
+      const step = mod(tStep + this.offset, total);
       for (const e of score[step]) this.synths![e.track].trigger(e, time);
-      if (step % (p.barsPerSection * 16) === 0) {
-        const section = step / (p.barsPerSection * 16);
+      if (announce || step % sectionLen === 0) {
+        const section = Math.floor(step / sectionLen);
         Tone.getDraw().schedule(() => this.onSection(section), time);
+      }
+      // なぞった風：強いほど16分音符ごとにアルペジオが鳴りやすく、少し大きくなる
+      const g = this.gust?.value() ?? 0;
+      if (g > 0.04 && Math.random() < 0.25 + g * 0.75) {
+        const deg = arpDegree(chordAtStep(p, step), this.arpIndex++, this.gust!.dir);
+        arpSynth.triggerAttackRelease(freq(degreeToMidi(p, deg, 5)), '16n', time, 0.35 + g * 0.5);
+        this.arpCount++;
       }
     }, '16n');
     T.loop = true;
@@ -102,11 +173,63 @@ export class Engine {
     T.loopEnd = `${p.totalBars}m`;
   }
 
-  start() {
+  /** 再生する。fromStep を渡すとその位置（16分音符の番号）から始める */
+  start(fromStep = 0) {
     const T = Tone.getTransport();
     T.position = 0;
+    this.offset = mod(fromStep, this.total);
+    this.pendingJump = null;
+    this.announce = true;
     this.loop?.start(0);
     T.start('+0.05');
+  }
+
+  get playing(): boolean {
+    return Tone.getTransport().state === 'started';
+  }
+
+  /** 時間軸の位置 f（0=日の出, 1=日の入）へ移る。次の拍の頭で切り替わる */
+  jumpTo(f: number) {
+    this.pendingJump = this.stepAt(f);
+  }
+
+  /** 時間軸の位置 f → その小節の頭（16分音符の番号） */
+  stepAt(f: number): number {
+    const p = this.params;
+    if (!p) return 0;
+    const bar = Math.min(p.totalBars - 1, Math.max(0, Math.floor(f * p.totalBars)));
+    return bar * 16;
+  }
+
+  /** f の位置が何番目の場面か（0〜4） */
+  sectionAt(f: number): number {
+    const p = this.params;
+    return p ? Math.floor(this.stepAt(f) / (p.barsPerSection * 16)) : 0;
+  }
+
+  /**
+   * 空のタップ → チャイム。height は 0（下）〜1（上）。
+   * 再生中は次の16分音符の頭まで待って鳴らし（クオンタイズ）、その瞬間の和音の音だけを使う。
+   * 戻り値の time に鳴る（画面の波紋もこの時刻に合わせる）。
+   */
+  chime(height: number): ChimeLog | null {
+    const p = this.params;
+    if (!p || !this.chimeSynth) return null;
+    const T = Tone.getTransport();
+    const ticksPer16 = T.PPQ / 4;
+    const quantized = this.playing;
+    const time = quantized ? T.nextSubdivision('16n') : Tone.now();
+    const tStep = quantized ? Math.round(T.getTicksAtTime(time) / ticksPer16) : 0;
+    const step = mod(tStep + (this.pendingJump ?? this.offset), this.total);
+    const chord = chordAtStep(p, step);
+    const midi = degreeToMidi(p, chimeDegree(chord, height), 4);
+    const vel = 0.55 + Math.min(1, Math.max(0, height)) * 0.25;
+    this.chimeSynth.triggerAttackRelease(Tone.Frequency(midi, 'midi').toFrequency(), '8n', time, vel);
+    const tickOffset = quantized ? mod(T.getTicksAtTime(time), ticksPer16) : 0;
+    const log = { time, tickOffset: Math.round(Math.min(tickOffset, ticksPer16 - tickOffset) * 1000) / 1000, midi, chord, quantized };
+    this.chimes.push(log);
+    if (this.chimes.length > 200) this.chimes.shift();
+    return log;
   }
 
   stop() {
@@ -122,12 +245,19 @@ export class Engine {
     return typeof v === 'number' && Number.isFinite(v) ? v : 0;
   }
 
-  /** ループ内の進み具合 0〜1 */
+  /** 楽器ごとのいまの大きさ（dB） */
+  voiceLevels(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [k, m] of Object.entries(this.voiceMeters ?? {})) out[k] = m.getValue() as number;
+    return out;
+  }
+
+  /** 曲の中の進み具合 0〜1（＝日の出〜日の入のどこを鳴らしているか） */
   progress(): number {
     const T = Tone.getTransport();
     if (T.state !== 'started' || !this.params) return 0;
-    const loopSec = Tone.Time(`${this.params.totalBars}m`).toSeconds();
-    return (T.seconds % loopSec) / loopSec;
+    const tStep = T.ticks / (T.PPQ / 4);
+    return mod(tStep + this.offset, this.total) / this.total;
   }
 
   dispose() {

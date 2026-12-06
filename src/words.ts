@@ -114,3 +114,9 @@ export function sectionLine(i: number, o: Observation, p: MusicParams): { html: 
     }
   }
 }
+
+/** なぞって風を起こしている間の一文 */
+export function gustLine(o: Observation): { html: string; key: DataKey } {
+  const today = o.windSpeed < 0.5 ? 'ほぼ無風' : `${windDirName(o.windDirection)}の風${o.windSpeed.toFixed(1)}m/s`;
+  return { key: 'wind', html: `<b>なぞった風</b>で、粒子と分散和音が増えています。少しずつ今日の${today}に戻ります。` };
+}
