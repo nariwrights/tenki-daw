@@ -142,6 +142,12 @@ console.log(`  → 本編の平均との差: ${(cMed - songAvg).toFixed(1)} dB�
 console.log(`本編のみ: ${fmt(songAround)} ／ タップしながら: ${fmt(tapAvg)}（差 ${(tapAvg - songAround).toFixed(1)} dB）`);
 console.log(`本編のみ: ${fmt(songAround)} ／ 風を起こしながら: ${fmt(windAvg)}（差 ${(windAvg - songAround).toFixed(1)} dB）`);
 console.log(`全区間の瞬間最大: ${fmt(allPeak)}`);
+// 2〜5kHz が全体に占める割合（dB）。本編だけの区間で
+const songRecs = [...by('song-a'), ...by('song-b'), ...by('song-c')].filter((r) => r.rms > -60);
+const midDb = 10 * Math.log10(songRecs.reduce((a, r) => a + r.midShare, 0) / songRecs.length);
+console.log(`本編の 2〜5kHz の割合: ${midDb.toFixed(1)} dB（全体比。低いほど刺さらない）`);
+// 基準：シャリシャリを直したあとのスタンダード（-23.6 dB）より刺さらないこと
+check('本編の 2〜5kHz は全体比 -23 dB 以下（スタンダードの水準）', midDb <= -23, `${midDb.toFixed(1)} dB`);
 check('チャイム単体は本編の平均から -6〜+3 dB の範囲', cMed - songAvg >= -6 && cMed - songAvg <= 3, `${(cMed - songAvg).toFixed(1)} dB`);
 check('タップしても全体は +4 dB 以内（本編を食わない）', tapAvg - songAround <= 4, `${(tapAvg - songAround).toFixed(1)} dB`);
 check('風のアルペジオも全体は +4 dB 以内', windAvg - songAround <= 4, `${(windAvg - songAround).toFixed(1)} dB`);

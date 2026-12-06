@@ -1,5 +1,6 @@
 // 画面に出す日本語をつくる。数値 → ことば。
 import type { MusicParams } from './mapping';
+import { STYLES, styledTempo, type Style } from './styles';
 import type { Observation } from './weather';
 
 const KANJI = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
@@ -56,12 +57,16 @@ export interface Row {
 }
 
 
-export function rows(o: Observation, p: MusicParams): Row[] {
+export function rows(o: Observation, p: MusicParams, s: Style = STYLES.standard): Row[] {
   const d = dateWords(o.date);
   const dayH = Math.floor(p.dayLengthMin / 60);
   const dayM = p.dayLengthMin % 60;
+  const tempo = styledTempo(p, s);
+  // スタイルの倍率が掛かっているときは「天気のテンポ → 実際のテンポ」を見せる
+  const tempoSound = s.tempoMul === 1 ? `テンポ ${p.tempo}` : `テンポ ${p.tempo}→${tempo}`;
+  const tempoWhy = s.tempoMul === 1 ? '寒いほどゆっくり' : `寒いほどゆっくり、${s.name}×${s.tempoMul}`;
   return [
-    { key: 'temperature', data: `気温 ${o.temperature.toFixed(1)}℃`, sound: `テンポ ${p.tempo}`, why: '寒いほどゆっくり' },
+    { key: 'temperature', data: `気温 ${o.temperature.toFixed(1)}℃`, sound: tempoSound, why: tempoWhy },
     { key: 'pressure', data: `気圧 ${Math.round(o.pressure)}hPa`, sound: p.keyLabel, why: '高いほど明るい調' },
     { key: 'humidity', data: `湿度 ${Math.round(o.humidity)}%`, sound: `残響 ${p.reverbWet.toFixed(2)}`, why: '湿るほどにじむ' },
     { key: 'cloud', data: `雲量 ${Math.round(o.cloudCover)}%`, sound: `パッド ${p.padVoices}声`, why: '曇るほど厚い' },
@@ -72,7 +77,7 @@ export function rows(o: Observation, p: MusicParams): Row[] {
       why: '強いほど揺れる',
     },
     { key: 'rain', data: `降水 ${o.precipitation.toFixed(1)}mm`, sound: p.rainPerBar ? `雨粒 1小節に${p.rainPerBar}粒` : '雨粒 なし', why: '降るほど増える' },
-    { key: 'day', data: `昼の長さ ${dayH}時間${dayM}分`, sound: `${p.totalBars}小節 5場面`, why: `約${p.seconds}秒に縮める` },
+    { key: 'day', data: `昼の長さ ${dayH}時間${dayM}分`, sound: `${p.totalBars}小節 5場面`, why: `約${Math.round(p.seconds / s.tempoMul)}秒に縮める` },
     { key: 'date', data: `日付 ${d.short}`, sound: `種 ${p.seed}`, why: '同じ日は同じ曲' },
   ];
 }
@@ -113,6 +118,13 @@ export function sectionLine(i: number, o: Observation, p: MusicParams): { html: 
       };
     }
   }
+}
+
+/** スタイルが切り替わったときの一文 */
+export function styleLine(s: Style, p: MusicParams): { html: string; key: DataKey } {
+  const t = styledTempo(p, s);
+  const tempo = s.tempoMul === 1 ? `テンポは天気のまま${t}` : `テンポは${p.tempo}→${t}`;
+  return { key: 'temperature', html: `<b>${s.name}</b>に切り替えました。${s.desc}で、${tempo}。` };
 }
 
 /** なぞって風を起こしている間の一文 */

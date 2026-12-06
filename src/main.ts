@@ -3,7 +3,8 @@ import * as Tone from 'tone';
 import { LOCATION } from './config';
 import { fetchObservation, minutesOf, type Observation } from './weather';
 import { SECTION_NAMES, toMusicParams, type MusicParams } from './mapping';
-import { gustLine, headline, rows, sectionLine } from './words';
+import { gustLine, headline, rows, sectionLine, styleLine } from './words';
+import { STYLES, STYLE_ORDER, isStyleId, type StyleId } from './styles';
 import { Engine } from './music';
 import { Sky } from './sky';
 import { Gust } from './gust';
@@ -21,6 +22,7 @@ const el = {
   axis: $('axis'),
   rows: $('rows'),
   playhead: $('playhead'),
+  styles: $('styles'),
 };
 
 const gust = new Gust();
@@ -69,9 +71,7 @@ function render(o: Observation, p: MusicParams) {
     el.axis.insertAdjacentHTML('beforeend', `<i class="nowmark" style="left:${nowF * 100}%"><em>いま</em></i>`);
   }
 
-  el.rows.innerHTML = rows(o, p)
-    .map((r) => `<div data-key="${r.key}"><dt>${escape(r.data)}</dt><dd>${escape(r.sound)}<small>${escape(r.why)}</small></dd></div>`)
-    .join('');
+  renderRows(o, p);
 
   el.now.textContent = `再生すると、今日の観測から作った約${p.seconds}秒の曲がくり返し流れます。空をタップすると音が落ち、横になぞると風が起きます。`;
 }
@@ -91,6 +91,53 @@ function showSection(i: number) {
   showLine(sectionLine(i, obs, params));
 }
 engine.onSection = showSection;
+
+// データ→音の一覧。スタイルでテンポが変わるので、切り替わるたびに描き直す（いま効いている印は残す）
+function renderRows(o: Observation, p: MusicParams) {
+  const active = el.rows.querySelector<HTMLElement>('.active')?.dataset.key;
+  el.rows.innerHTML = rows(o, p, engine.style)
+    .map((r) => `<div data-key="${r.key}"${r.key === active ? ' class="active"' : ''}><dt>${escape(r.data)}</dt><dd>${escape(r.sound)}<small>${escape(r.why)}</small></dd></div>`)
+    .join('');
+}
+
+// ---- スタイル（ジャンル）：下の端に名前を並べ、タップで切り替える ----
+const STYLE_KEY = 'tenki-daw:style';
+const urlStyle = new URLSearchParams(location.search).get('style');
+let savedStyle: string | null = null;
+try {
+  savedStyle = localStorage.getItem(STYLE_KEY);
+} catch {
+  /* 保存できない環境でも動く */
+}
+engine.setStyle(isStyleId(urlStyle) ? urlStyle : isStyleId(savedStyle) ? savedStyle : 'standard');
+
+function renderStyles() {
+  el.styles.innerHTML = STYLE_ORDER.map((id) => {
+    const on = id === chosenStyle;
+    return `<button type="button" role="radio" aria-checked="${on}" data-style="${id}">${STYLES[id].name}</button>`;
+  }).join('');
+}
+let chosenStyle: StyleId = engine.style.id;
+renderStyles();
+el.styles.addEventListener('click', (e) => {
+  const id = (e.target as HTMLElement).closest<HTMLElement>('[data-style]')?.dataset.style;
+  if (!isStyleId(id) || id === chosenStyle) return;
+  chosenStyle = id;
+  renderStyles();
+  try {
+    localStorage.setItem(STYLE_KEY, id);
+  } catch {
+    /* 保存できなくても切り替えはする */
+  }
+  // 再生中なら次の小節の頭から、止まっていればすぐ
+  engine.setStyle(id);
+});
+// 実際に切り替わった瞬間：一覧を描き直し、再生中なら一文でそのスタイルを説明する
+engine.onStyle = (s) => {
+  if (!obs || !params) return;
+  renderRows(obs, params);
+  if (playing && !gustShown && !warned) showLine(styleLine(s, params));
+};
 
 function setPlaying(on: boolean) {
   playing = on;

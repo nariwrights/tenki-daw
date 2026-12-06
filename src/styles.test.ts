@@ -47,9 +47,10 @@ describe('スタイル共通の規律', () => {
       }
   });
 
-  it('主旋律の音量は上げない（触った音の存在感を保つ）、こもらせは 18kHz 以下', () => {
+  it('主旋律はスタンダードより大きく上げない（触った音の存在感を保つ）、こもらせは 18kHz 以下', () => {
     for (const id of STYLE_ORDER) {
-      expect(STYLES[id].melodyDb).toBeLessThanOrEqual(-2);
+      // ローファイは上をこもらせて聞こえが下がる分だけ、0.5dB まで足してよい
+      expect(STYLES[id].melodyDb).toBeLessThanOrEqual(-1.5);
       expect(STYLES[id].colourHz).toBeLessThanOrEqual(18000);
     }
   });

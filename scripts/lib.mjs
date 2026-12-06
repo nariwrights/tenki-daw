@@ -81,15 +81,18 @@ function installMeter() {
     let low = 0;
     let high = 0;
     let air = 0;
+    let mid = 0;
     spec.forEach((d, i) => {
       const p = 10 ** (d / 10);
       if (i * hz < 250) low += p;
       else high += p;
       if (i * hz >= 5000) air += p; // 5kHz 以上：シャリシャリ感のもと
+      if (i * hz >= 2000 && i * hz < 5000) mid += p; // 2〜5kHz：耳が一番敏感な帯（イヤホンで刺さる）
     });
     const share = high / (low + high || 1);
     const airShare = air / (low + high || 1);
-    return { rms: db(Math.sqrt(sum / buf.length)), peak: db(peak), share, airShare, state: m.ctx.state, t: m.ctx.currentTime };
+    const midShare = mid / (low + high || 1);
+    return { rms: db(Math.sqrt(sum / buf.length)), peak: db(peak), share, airShare, midShare, state: m.ctx.state, t: m.ctx.currentTime };
   };
   // 名札つきで 50ms ごとに記録し続ける（window.__label を変えると区間が変わる）
   window.__rec = [];
@@ -97,7 +100,7 @@ function installMeter() {
   setInterval(() => {
     if (!window.__label) return;
     const s = window.__sample();
-    if (s) window.__rec.push({ label: window.__label, rms: s.rms, peak: s.peak, at: performance.now() });
+    if (s) window.__rec.push({ label: window.__label, rms: s.rms, peak: s.peak, midShare: s.midShare, at: performance.now() });
   }, 50);
 }
 

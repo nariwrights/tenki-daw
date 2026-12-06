@@ -154,7 +154,31 @@ dl.playing > div { opacity: 0.5; }
 dl.playing > div.active { opacity: 1; }
 dl > div.active dd { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
 
-.credit { margin-top: 14px; font-size: 11px; opacity: 0.75; }
+/* 下の端：スタイル（ジャンル）の名前を小さく並べる。パネルにはしない。選ばれているものだけ白く、下線 */
+.foot { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 20px; }
+.styles { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.styles button {
+  background: none;
+  border: 0;
+  padding: 13px 0;
+  color: inherit;
+  font: 400 12px var(--gothic);
+  text-shadow: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+  transition: opacity 0.2s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.styles button:hover { opacity: 0.9; }
+.styles button[aria-checked='true'] {
+  opacity: 1;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1px;
+}
+.styles button:focus-visible { outline: 1px solid var(--white); outline-offset: 2px; }
+.credit { font-size: 11px; opacity: 0.75; }
 .credit a { color: inherit; }
 .credit a:focus-visible { outline: 1px solid var(--white); outline-offset: 2px; }
 
@@ -172,5 +196,5 @@ dl > div.active dd { text-decoration: underline; text-underline-offset: 4px; tex
   .now { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .play, dl > div { transition: none; }
+  .play, dl > div, .styles button { transition: none; }
 }

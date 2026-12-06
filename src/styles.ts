@@ -90,7 +90,7 @@ export const STYLES: Record<StyleId, Style> = {
   },
   techno: {
     id: 'techno', name: 'テクノ', desc: '四つ打ちと、同じ形をくり返す短いフレーズ',
-    tempoMul: 1.25, swing: 0, melody: 'motif', melodyKeep: 1, melodyDb: -5, bass: 'offbeat', pad7th: false,
+    tempoMul: 1.25, swing: 0, melody: 'motif', melodyKeep: 1, melodyDb: -2, bass: 'offbeat', pad7th: false,
     colourHz: 9000, wobble: 0, echo: 0.28, padFilterHz: 520,
     pad: { envelope: { attack: 0.02, decay: 0.35, sustain: 0.25, release: 0.7 }, volume: -13 },
     bassSynth: { envelope: { attack: 0.01, decay: 0.18, sustain: 0.2, release: 0.15 }, filterEnvelope: { baseFrequency: 150, octaves: 2.2, decay: 0.15 }, volume: -13 },
@@ -99,7 +99,7 @@ export const STYLES: Record<StyleId, Style> = {
   },
   hiphop: {
     id: 'hiphop', name: 'ヒップホップ', desc: 'ゆったり跳ねるブーンバップのビート',
-    tempoMul: 0.92, swing: 0.3, melody: 'score', melodyKeep: 0.6, melodyDb: -4, bass: 'boom', pad7th: false,
+    tempoMul: 0.92, swing: 0.3, melody: 'score', melodyKeep: 0.6, melodyDb: -2.5, bass: 'boom', pad7th: false,
     colourHz: 3600, wobble: 0, echo: 0, padFilterHz: 600,
     pad: { envelope: { attack: 0.05, decay: 1.2, sustain: 0.45, release: 1.2 }, volume: -12 },
     bassSynth: { envelope: { attack: 0.02, decay: 0.5, sustain: 0.8, release: 0.4 }, filterEnvelope: { baseFrequency: 140, octaves: 1.2, decay: 0.3 }, volume: -12 },
@@ -108,7 +108,7 @@ export const STYLES: Record<StyleId, Style> = {
   },
   lofi: {
     id: 'lofi', name: 'ローファイ', desc: 'くぐもった温かい音と、テープのゆるい揺れ',
-    tempoMul: 0.8, swing: 0.2, melody: 'score', melodyKeep: 0.5, melodyDb: -4, bass: 'score', pad7th: true,
+    tempoMul: 0.8, swing: 0.2, melody: 'score', melodyKeep: 0.5, melodyDb: -1.5, bass: 'score', pad7th: true,
     colourHz: 2000, wobble: 1, echo: 0, padFilterHz: 450,
     pad: { envelope: { attack: 0.3, decay: 0.8, sustain: 0.7, release: 2.5 }, volume: -11 },
     bassSynth: { envelope: { attack: 0.04, decay: 0.5, sustain: 0.7, release: 0.6 }, filterEnvelope: { baseFrequency: 130, octaves: 1, decay: 0.4 }, volume: -13 },
