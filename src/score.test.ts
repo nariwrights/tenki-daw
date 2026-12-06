@@ -45,6 +45,8 @@ describe('compose（どんな天気でも聞こえる楽譜になる）', () => 
             expect(f).toBeLessThanOrEqual(4500);
             // 和音とメロディは、スマホやノートPCのスピーカーでも聞こえる 250Hz 以上に置く
             if (e.track === 'pad' || e.track === 'melody') expect(f).toBeGreaterThanOrEqual(250);
+            // メロディの基音は、イヤホンで耳に刺さる 2kHz 以上に上げない
+            if (e.track === 'melody') expect(f).toBeLessThan(2000);
           }
           expect(e.vel).toBeGreaterThan(0.15);
           expect(e.vel).toBeLessThanOrEqual(1);

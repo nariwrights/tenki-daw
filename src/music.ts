@@ -79,20 +79,34 @@ export class Engine {
     // 残響は「足す」方式（センド）。湿度が高いほど響きを多く足す。元の音は薄めない
     // 残響の高音はさらに削る（シャリシャリした響きにしない）
     // 雑音から作る残響は 2〜5kHz がザラつきやすいので、1.8kHz から上を落とす
-    const reverbTone = new Tone.Filter({ type: 'lowpass', frequency: 1800, rolloff: -12, Q: 0.5 }).connect(bus);
+    // 層ごとの音量つまみ（元の音／残響へ送る分）。ソロ確認（?solo=melody など）で使う
+    this.dry = {};
+    this.wet = {};
+    const reverbReturn = new Tone.Gain(1).connect(bus);
+    this.dry.reverb = reverbReturn;
+    const reverbTone = new Tone.Filter({ type: 'lowpass', frequency: 1800, rolloff: -12, Q: 0.5 }).connect(reverbReturn);
     const reverb = new Tone.Reverb({ decay: p.reverbDecay, wet: 1, preDelay: 0.03 }).connect(reverbTone);
     await reverb.ready;
     const send = new Tone.Gain(p.reverbWet * 1.4).connect(reverb);
-    const out = <N extends Tone.ToneAudioNode>(n: N, reverbToo = true): N => {
-      n.connect(bus);
-      if (reverbToo) n.connect(send);
+    const layerNodes: Tone.ToneAudioNode[] = [reverbReturn];
+    const out = <N extends Tone.ToneAudioNode>(n: N, name: string, reverbToo = true): N => {
+      const d = new Tone.Gain(1).connect(bus);
+      n.connect(d);
+      this.dry[name] = d;
+      layerNodes.push(d);
+      if (reverbToo) {
+        const w = new Tone.Gain(1).connect(send);
+        n.connect(w);
+        this.wet[name] = w;
+        layerNodes.push(w);
+      }
       return n;
     };
 
     // 風：パッドはフィルターがゆっくり開閉、メロディはビブラート
     // フィルターの下限は 700Hz。小さなスピーカーでも和音が聞こえる高さに保つ
-    const padFilter = out(new Tone.AutoFilter({ frequency: p.windRate / 4, depth: p.windDepth, baseFrequency: 700, octaves: 2.5 }).start());
-    const vibrato = out(new Tone.Vibrato({ frequency: p.windRate, depth: p.windDepth * 0.35 }));
+    const padFilter = out(new Tone.AutoFilter({ frequency: p.windRate / 4, depth: p.windDepth, baseFrequency: 700, octaves: 2.5 }).start(), 'pad');
+    const vibrato = out(new Tone.Vibrato({ frequency: p.windRate, depth: p.windDepth * 0.35 }), 'melody');
 
     // パッド：ふくらむように立ち上がる柔らかい和音（声の広がりは控えめに）
     const pad = new Tone.PolySynth(Tone.Synth, {
@@ -107,32 +121,34 @@ export class Engine {
       filterEnvelope: { attack: 0.04, decay: 0.4, sustain: 0.5, baseFrequency: 180, octaves: 1.8 },
       envelope: { attack: 0.04, decay: 0.4, sustain: 0.6, release: 0.8 },
       volume: -14,
-    }), false);
-    // メロディ：丸い電子ピアノのような音（FM）。音と音のあいだを少しすべらせ、急がない歌い方に
+    }), 'bass', false);
+    // メロディ：丸い電子ピアノのような音（浅いFM）。音と音のあいだを少しすべらせ、急がない歌い方に。
+    // 以前は変調が深く（1.3）立ち上がりも速かったため、1音ごとに 2〜8kHz が一瞬強く出て、
+    // イヤホンでチリチリ（シャリシャリ）と聞こえていた（scripts/measure-melody.mjs で確認）
+    const melodyTone = new Tone.Filter({ type: 'lowpass', frequency: 2400, rolloff: -12, Q: 0.5 }).connect(vibrato);
     const melody = new Tone.FMSynth({
       harmonicity: 1,
-      modulationIndex: 1.3,
+      modulationIndex: 0.5,
       oscillator: { type: 'sine' },
       modulation: { type: 'sine' },
-      envelope: { attack: 0.035, decay: 0.7, sustain: 0.35, release: 1.4 },
-      // 倍音の明るさは立ち上がりの瞬間だけ。伸びている間は丸い音に戻す
-      modulationEnvelope: { attack: 0.02, decay: 0.35, sustain: 0.04, release: 0.6 },
+      envelope: { attack: 0.06, decay: 0.8, sustain: 0.35, release: 1.4 },
+      modulationEnvelope: { attack: 0.04, decay: 0.3, sustain: 0, release: 0.5 },
       portamento: 0.05,
       volume: -2,
-    }).connect(vibrato);
+    }).connect(melodyTone);
     // 雨粒：澄んだ正弦波。立ち上がりのプチッという角だけ落とす
     const rain = out(new Tone.PolySynth(Tone.Synth, {
       oscillator: { type: 'sine' },
       envelope: { attack: 0.006, decay: 0.18, sustain: 0, release: 0.3 },
       volume: -12,
-    }));
-    const kick = out(new Tone.MembraneSynth({ pitchDecay: 0.06, octaves: 4, envelope: { attack: 0.002, decay: 0.4, sustain: 0 }, volume: -10 }), false);
+    }), 'rain');
+    const kick = out(new Tone.MembraneSynth({ pitchDecay: 0.06, octaves: 4, envelope: { attack: 0.002, decay: 0.4, sustain: 0 }, volume: -10 }), 'kick', false);
     // ハイハット：シャリシャリさせない。高音を落とした柔らかいノイズを小さく
-    const hatTone = out(new Tone.Filter({ type: 'lowpass', frequency: 3200, rolloff: -12 }));
+    const hatTone = out(new Tone.Filter({ type: 'lowpass', frequency: 3200, rolloff: -12 }), 'hat');
     const hat = new Tone.NoiseSynth({ noise: { type: 'pink' }, envelope: { attack: 0.003, decay: 0.07, sustain: 0 }, volume: -22 }).connect(hatTone);
 
     // 空をタップしたときのチャイム：鐘のような音。8分音符の間隔で2〜3回こだまする（こだまも拍に乗る）
-    const echo = out(new Tone.FeedbackDelay({ delayTime: '8n', feedback: 0.28, wet: 0.3 }));
+    const echo = out(new Tone.FeedbackDelay({ delayTime: '8n', feedback: 0.28, wet: 0.3 }), 'chime');
     // 金属的な響きを抑えた、丸い鐘（倍音比を2に、変調を浅く短く）
     const chimeSynth = new Tone.PolySynth(Tone.FMSynth, {
       harmonicity: 2,
@@ -149,7 +165,7 @@ export class Engine {
       oscillator: { type: 'sine' },
       envelope: { attack: 0.012, decay: 0.24, sustain: 0, release: 0.3 },
       volume: ARP_DB,
-    }));
+    }), 'arp');
 
     const vm = () => new Tone.Meter({ smoothing: 0.6 });
     this.voiceMeters = { melody: vm(), chime: vm(), arp: vm() };
@@ -160,7 +176,18 @@ export class Engine {
     this.pad = pad;
     this.meter = meter;
     this.chimeSynth = chimeSynth;
-    this.nodes = [meter, clip, limiter, makeup, comp, warmth, bus, reverbTone, reverb, send, hatTone, padFilter, vibrato, pad, bass, melody, rain, kick, hat, echo, chimeSynth, arpSynth, ...Object.values(this.voiceMeters)];
+    this.nodes = [meter, clip, limiter, makeup, comp, warmth, bus, reverbTone, reverb, send, hatTone, melodyTone, padFilter, vibrato, pad, bass, melody, rain, kick, hat, echo, chimeSynth, arpSynth, ...Object.values(this.voiceMeters), ...layerNodes];
+    // 鳴らした音の高さの範囲（点検用）
+    this.noteRange = {};
+    for (const step of score)
+      for (const e of step) {
+        const r = (this.noteRange[e.track] ??= [Infinity, -Infinity]);
+        for (const m of e.midi) {
+          r[0] = Math.min(r[0], m);
+          r[1] = Math.max(r[1], m);
+        }
+      }
+    if (this.soloName) this.solo(this.soloName);
 
     // 開発中だけ：層ごと・出口の段ごとに帯域の測定器を付ける（scripts/measure-bands.mjs が読む）
     if (import.meta.env.DEV) {
@@ -292,6 +319,21 @@ export class Engine {
   }
 
   private probes: Record<string, Tone.Analyser> = {};
+  private dry: Record<string, Tone.Gain> = {};
+  private wet: Record<string, Tone.Gain> = {};
+  private soloName: string | null = null;
+  /** 層ごとに鳴らした音の高さ（MIDI番号）の最小・最大 */
+  noteRange: Record<string, [number, number]> = {};
+
+  /**
+   * 1つの層だけを鳴らす（耳と測定での確認用）。null で全部に戻す。
+   * 'reverb' は残響だけ（元の音は消し、全層の響きを聴く）。それ以外は残響なしの元の音だけ。
+   */
+  solo(name: string | null) {
+    this.soloName = name;
+    for (const [k, g] of Object.entries(this.dry)) g.gain.value = !name || k === name ? 1 : 0;
+    for (const g of Object.values(this.wet)) g.gain.value = !name || name === 'reverb' ? 1 : 0;
+  }
 
   /** 開発用：各測定点の帯域ごとのエネルギー（線形の和）。帯域は BANDS の区切り */
   probeBands(): Record<string, number[]> {

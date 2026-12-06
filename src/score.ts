@@ -61,7 +61,8 @@ export function compose(p: MusicParams): NoteEvent[][] {
           melodyDeg += [-2, -1, -1, 1, 1, 2][Math.floor(rnd() * 6)];
         }
         melodyDeg = Math.min(Math.max(melodyDeg, 0), 9); // 高さの上限・下限
-        score[s0 + e * 2].push({ track: 'melody', midi: [degreeToMidi(p, melodyDeg + lift, 5)], dur: rnd() < 0.3 ? '4n' : '8n', vel: 0.5 + rnd() * 0.3 });
+        // オクターブ4（およそ 260〜1400Hz）。5 にすると基音が 2〜3kHz に届き、イヤホンで耳に刺さった
+        score[s0 + e * 2].push({ track: 'melody', midi: [degreeToMidi(p, melodyDeg + lift, 4)], dur: rnd() < 0.3 ? '4n' : '8n', vel: 0.5 + rnd() * 0.3 });
       }
     }
     if (has('rain') && p.rainPerBar > 0) {

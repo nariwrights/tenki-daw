@@ -29,6 +29,10 @@ const sky = new Sky(skyCanvas);
 sky.gust = gust;
 sky.start();
 const engine = new Engine(gust);
+// 耳での確認用：URL に ?solo=melody のように付けると、その層だけが鳴る
+// （pad / bass / melody / rain / kick / hat / chime / arp / reverb）
+const soloParam = new URLSearchParams(location.search).get('solo');
+if (soloParam) engine.solo(soloParam);
 sky.beat = () => engine.beatPhase();
 let obs: Observation | null = null;
 let params: MusicParams | null = null;
@@ -261,7 +265,7 @@ watchAxis(el.axis, {
   },
 });
 
-if (import.meta.env.DEV) Object.assign(window, { __tenki: { engine, gust } });
+if (import.meta.env.DEV) Object.assign(window, { __tenki: { engine, gust, Tone } });
 
 async function load() {
   try {
