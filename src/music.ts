@@ -4,14 +4,21 @@ import { degreeToMidi, type MusicParams } from './mapping';
 import { arpDegree, chimeDegree, chordAtStep, compose, type NoteEvent, type Track } from './score';
 import type { Gust } from './gust';
 
-/** 全体の持ち上げ量（dB）。scripts/measure-audio.mjs で実測し、平均 -13 dBFS 前後・ピーク 0 dBFS 未満になるよう合わせた */
-const MASTER_GAIN_DB = 3;
+/**
+ * 全体の持ち上げ量とリミッターの上限（dB）。scripts/measure-audio.mjs で実測して合わせる。
+ * 丸め処理を歪みの出ない形に変えた際（以前は小さな音も約2.5dB持ち上げていた）、平均の大きさを保つよう調整
+ */
+const MASTER_GAIN_DB = 5.7;
+const LIMIT_DB = -1.5;
 
 /** チャイムとアルペジオの音量（dB）。scripts/measure-touch.mjs で本編と比べて合わせる */
 const CHIME_DB = -3;
 const ARP_DB = -16;
 
 const mod = (a: number, n: number) => ((a % n) + n) % n;
+
+/** 帯域の区切り（Hz）：低音／中音／中高音／高音（シャリシャリ帯）／超高音 */
+export const BANDS = [0, 250, 2000, 5000, 10000, 24001];
 
 /** タップで鳴らしたチャイムの記録（点検用）：鳴った時刻の拍のずれと、音の高さ */
 export interface ChimeLog { time: number; tickOffset: number; midi: number; chord: number; quantized: boolean }
@@ -52,10 +59,17 @@ export class Engine {
     // 出口の流れ：各楽器 → bus → コンプレッサー（大小の差をならす）→ 持ち上げ → リミッター（割れ防止）→ スピーカー
     // 出口の手前に測定器（Meter）を付け、実際に出ている音の大きさを画面と点検に使う
     const meter = new Tone.Meter({ smoothing: 0.7, normalRange: true });
-    // 最後の砦：リミッターをすり抜けた瞬間的なはみ出しを、なめらかに丸めて 0 dBFS を超えないようにする
-    const clip = new Tone.WaveShaper((x) => Math.tanh(x * 1.1) / Math.tanh(1.1), 2048).toDestination();
+    // 最後の砦：リミッターをすり抜けた瞬間的なはみ出しだけを丸めて、0 dBFS を超えないようにする。
+    // 振幅 0.8 までは一切手を加えない（以前の tanh は小さな音まで歪ませ、イヤホンで聞こえる高い倍音を作っていた）。
+    // 上限は約 -0.4 dBFS。4倍の細かさで処理して、折り返し雑音も出さない
+    const KNEE = 0.8;
+    const clip = new Tone.WaveShaper((x) => {
+      const a = Math.abs(x);
+      return a <= KNEE ? x : Math.sign(x) * (KNEE + (1 - KNEE) * Math.tanh((a - KNEE) / (1 - KNEE)));
+    }, 4096).toDestination();
+    clip.oversample = '4x';
     clip.connect(meter);
-    const limiter = new Tone.Limiter(-3).connect(clip);
+    const limiter = new Tone.Limiter(LIMIT_DB).connect(clip);
     const makeup = new Tone.Gain(Tone.dbToGain(MASTER_GAIN_DB)).connect(limiter);
     const comp = new Tone.Compressor({ threshold: -22, ratio: 3, attack: 0.03, release: 0.3 }).connect(makeup);
     // 音像の方針：丸く温かく、高音の角を落とす。全体の出口の手前で、高い倍音をなだらかに丸める
@@ -64,7 +78,8 @@ export class Engine {
 
     // 残響は「足す」方式（センド）。湿度が高いほど響きを多く足す。元の音は薄めない
     // 残響の高音はさらに削る（シャリシャリした響きにしない）
-    const reverbTone = new Tone.Filter({ type: 'lowpass', frequency: 2600, rolloff: -12, Q: 0.5 }).connect(bus);
+    // 雑音から作る残響は 2〜5kHz がザラつきやすいので、1.8kHz から上を落とす
+    const reverbTone = new Tone.Filter({ type: 'lowpass', frequency: 1800, rolloff: -12, Q: 0.5 }).connect(bus);
     const reverb = new Tone.Reverb({ decay: p.reverbDecay, wet: 1, preDelay: 0.03 }).connect(reverbTone);
     await reverb.ready;
     const send = new Tone.Gain(p.reverbWet * 1.4).connect(reverb);
@@ -96,11 +111,12 @@ export class Engine {
     // メロディ：丸い電子ピアノのような音（FM）。音と音のあいだを少しすべらせ、急がない歌い方に
     const melody = new Tone.FMSynth({
       harmonicity: 1,
-      modulationIndex: 1.6,
+      modulationIndex: 1.3,
       oscillator: { type: 'sine' },
       modulation: { type: 'sine' },
       envelope: { attack: 0.035, decay: 0.7, sustain: 0.35, release: 1.4 },
-      modulationEnvelope: { attack: 0.02, decay: 0.5, sustain: 0.15, release: 0.8 },
+      // 倍音の明るさは立ち上がりの瞬間だけ。伸びている間は丸い音に戻す
+      modulationEnvelope: { attack: 0.02, decay: 0.35, sustain: 0.04, release: 0.6 },
       portamento: 0.05,
       volume: -2,
     }).connect(vibrato);
@@ -145,6 +161,21 @@ export class Engine {
     this.meter = meter;
     this.chimeSynth = chimeSynth;
     this.nodes = [meter, clip, limiter, makeup, comp, warmth, bus, reverbTone, reverb, send, hatTone, padFilter, vibrato, pad, bass, melody, rain, kick, hat, echo, chimeSynth, arpSynth, ...Object.values(this.voiceMeters)];
+
+    // 開発中だけ：層ごと・出口の段ごとに帯域の測定器を付ける（scripts/measure-bands.mjs が読む）
+    if (import.meta.env.DEV) {
+      const probe = (n: Tone.ToneAudioNode) => {
+        const a = new Tone.Analyser({ type: 'fft', size: 2048, smoothing: 0 });
+        n.connect(a);
+        this.nodes.push(a);
+        return a;
+      };
+      this.probes = {
+        pad: probe(padFilter), bass: probe(bass), melody: probe(vibrato), rain: probe(rain), kick: probe(kick), hat: probe(hatTone),
+        chime: probe(echo), arp: probe(arpSynth), reverb: probe(reverbTone),
+        'mix(丸め前)': probe(warmth), 'limiter後': probe(limiter), '出口': probe(clip),
+      };
+    }
     const freq = (m: number) => Tone.Frequency(m, 'midi').toFrequency();
     this.synths = {
       pad: { trigger: (e, t) => pad.triggerAttackRelease(e.midi.map(freq), e.dur, t, e.vel) },
@@ -258,6 +289,25 @@ export class Engine {
   level(): number {
     const v = this.meter?.getValue();
     return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+  }
+
+  private probes: Record<string, Tone.Analyser> = {};
+
+  /** 開発用：各測定点の帯域ごとのエネルギー（線形の和）。帯域は BANDS の区切り */
+  probeBands(): Record<string, number[]> {
+    const binHz = Tone.getContext().sampleRate / (2 * 2048);
+    const out: Record<string, number[]> = {};
+    for (const [k, a] of Object.entries(this.probes)) {
+      const v = a.getValue() as Float32Array;
+      const e = BANDS.slice(0, -1).map(() => 0);
+      v.forEach((d, i) => {
+        const f = i * binHz;
+        const b = BANDS.findIndex((edge, j) => f >= edge && f < BANDS[j + 1]);
+        if (b >= 0 && Number.isFinite(d)) e[b] += 10 ** (d / 10);
+      });
+      out[k] = e;
+    }
+    return out;
   }
 
   /** 拍の中のいまの位置（0=拍の頭〜1）。止まっていれば null */
