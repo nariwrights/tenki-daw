@@ -9,7 +9,7 @@ const MASTER_GAIN_DB = 3;
 
 /** チャイムとアルペジオの音量（dB）。scripts/measure-touch.mjs で本編と比べて合わせる */
 const CHIME_DB = -3;
-const ARP_DB = -13;
+const ARP_DB = -16;
 
 const mod = (a: number, n: number) => ((a % n) + n) % n;
 
@@ -57,11 +57,15 @@ export class Engine {
     clip.connect(meter);
     const limiter = new Tone.Limiter(-3).connect(clip);
     const makeup = new Tone.Gain(Tone.dbToGain(MASTER_GAIN_DB)).connect(limiter);
-    const comp = new Tone.Compressor({ threshold: -22, ratio: 3, attack: 0.02, release: 0.25 }).connect(makeup);
-    const bus = new Tone.Gain(1).connect(comp);
+    const comp = new Tone.Compressor({ threshold: -22, ratio: 3, attack: 0.03, release: 0.3 }).connect(makeup);
+    // 音像の方針：丸く温かく、高音の角を落とす。全体の出口の手前で、高い倍音をなだらかに丸める
+    const warmth = new Tone.Filter({ type: 'lowpass', frequency: 4200, rolloff: -12, Q: 0.5 }).connect(comp);
+    const bus = new Tone.Gain(1).connect(warmth);
 
     // 残響は「足す」方式（センド）。湿度が高いほど響きを多く足す。元の音は薄めない
-    const reverb = new Tone.Reverb({ decay: p.reverbDecay, wet: 1 }).connect(bus);
+    // 残響の高音はさらに削る（シャリシャリした響きにしない）
+    const reverbTone = new Tone.Filter({ type: 'lowpass', frequency: 2600, rolloff: -12, Q: 0.5 }).connect(bus);
+    const reverb = new Tone.Reverb({ decay: p.reverbDecay, wet: 1, preDelay: 0.03 }).connect(reverbTone);
     await reverb.ready;
     const send = new Tone.Gain(p.reverbWet * 1.4).connect(reverb);
     const out = <N extends Tone.ToneAudioNode>(n: N, reverbToo = true): N => {
@@ -75,48 +79,59 @@ export class Engine {
     const padFilter = out(new Tone.AutoFilter({ frequency: p.windRate / 4, depth: p.windDepth, baseFrequency: 700, octaves: 2.5 }).start());
     const vibrato = out(new Tone.Vibrato({ frequency: p.windRate, depth: p.windDepth * 0.35 }));
 
+    // パッド：ふくらむように立ち上がる柔らかい和音（声の広がりは控えめに）
     const pad = new Tone.PolySynth(Tone.Synth, {
-      oscillator: { type: 'fattriangle', count: 3, spread: 18 },
-      envelope: { attack: 0.5, decay: 0.5, sustain: 0.75, release: 2.4 },
-      volume: -12,
+      oscillator: { type: 'fattriangle', count: 3, spread: 12 },
+      envelope: { attack: 0.8, decay: 0.6, sustain: 0.8, release: 3 },
+      volume: -11,
     }).connect(padFilter);
-    // ベースは低すぎてスマホでは聞こえないので、のこぎり波の倍音をフィルターで少し残す
+    // ベース：スマホでも聞こえるよう倍音は残すが、角の立たない四角波＋低めのフィルターで丸く
     const bass = out(new Tone.MonoSynth({
-      oscillator: { type: 'sawtooth' },
-      filter: { Q: 1, type: 'lowpass' },
-      filterEnvelope: { attack: 0.01, decay: 0.3, sustain: 0.4, baseFrequency: 220, octaves: 2.5 },
-      envelope: { attack: 0.02, decay: 0.3, sustain: 0.6, release: 0.6 },
-      volume: -13,
+      oscillator: { type: 'square' },
+      filter: { Q: 0.6, type: 'lowpass', rolloff: -24 },
+      filterEnvelope: { attack: 0.04, decay: 0.4, sustain: 0.5, baseFrequency: 180, octaves: 1.8 },
+      envelope: { attack: 0.04, decay: 0.4, sustain: 0.6, release: 0.8 },
+      volume: -14,
     }), false);
-    const melody = new Tone.Synth({
-      oscillator: { type: 'triangle' },
-      envelope: { attack: 0.02, decay: 0.2, sustain: 0.4, release: 0.9 },
-      volume: -7,
+    // メロディ：丸い電子ピアノのような音（FM）。音と音のあいだを少しすべらせ、急がない歌い方に
+    const melody = new Tone.FMSynth({
+      harmonicity: 1,
+      modulationIndex: 1.6,
+      oscillator: { type: 'sine' },
+      modulation: { type: 'sine' },
+      envelope: { attack: 0.035, decay: 0.7, sustain: 0.35, release: 1.4 },
+      modulationEnvelope: { attack: 0.02, decay: 0.5, sustain: 0.15, release: 0.8 },
+      portamento: 0.05,
+      volume: -2,
     }).connect(vibrato);
+    // 雨粒：澄んだ正弦波。立ち上がりのプチッという角だけ落とす
     const rain = out(new Tone.PolySynth(Tone.Synth, {
       oscillator: { type: 'sine' },
-      envelope: { attack: 0.001, decay: 0.12, sustain: 0, release: 0.2 },
+      envelope: { attack: 0.006, decay: 0.18, sustain: 0, release: 0.3 },
       volume: -12,
     }));
-    const kick = out(new Tone.MembraneSynth({ pitchDecay: 0.04, octaves: 5, envelope: { attack: 0.001, decay: 0.35, sustain: 0 }, volume: -10 }), false);
-    const hat = out(new Tone.NoiseSynth({ noise: { type: 'pink' }, envelope: { attack: 0.001, decay: 0.05, sustain: 0 }, volume: -24 }));
+    const kick = out(new Tone.MembraneSynth({ pitchDecay: 0.06, octaves: 4, envelope: { attack: 0.002, decay: 0.4, sustain: 0 }, volume: -10 }), false);
+    // ハイハット：シャリシャリさせない。高音を落とした柔らかいノイズを小さく
+    const hatTone = out(new Tone.Filter({ type: 'lowpass', frequency: 3200, rolloff: -12 }));
+    const hat = new Tone.NoiseSynth({ noise: { type: 'pink' }, envelope: { attack: 0.003, decay: 0.07, sustain: 0 }, volume: -22 }).connect(hatTone);
 
     // 空をタップしたときのチャイム：鐘のような音。8分音符の間隔で2〜3回こだまする（こだまも拍に乗る）
     const echo = out(new Tone.FeedbackDelay({ delayTime: '8n', feedback: 0.28, wet: 0.3 }));
+    // 金属的な響きを抑えた、丸い鐘（倍音比を2に、変調を浅く短く）
     const chimeSynth = new Tone.PolySynth(Tone.FMSynth, {
-      harmonicity: 3.01,
-      modulationIndex: 6,
+      harmonicity: 2,
+      modulationIndex: 2.5,
       oscillator: { type: 'sine' },
       modulation: { type: 'sine' },
-      envelope: { attack: 0.002, decay: 1.4, sustain: 0, release: 1.2 },
-      modulationEnvelope: { attack: 0.002, decay: 0.5, sustain: 0, release: 0.5 },
+      envelope: { attack: 0.008, decay: 1.6, sustain: 0, release: 1.4 },
+      modulationEnvelope: { attack: 0.005, decay: 0.25, sustain: 0, release: 0.4 },
       volume: CHIME_DB,
     }).connect(echo);
     chimeSynth.maxPolyphony = 12;
-    // なぞった風のアルペジオ：短くはじく音
+    // なぞった風のアルペジオ：やわらかくはじく音
     const arpSynth = out(new Tone.Synth({
-      oscillator: { type: 'triangle' },
-      envelope: { attack: 0.004, decay: 0.16, sustain: 0, release: 0.2 },
+      oscillator: { type: 'sine' },
+      envelope: { attack: 0.012, decay: 0.24, sustain: 0, release: 0.3 },
       volume: ARP_DB,
     }));
 
@@ -129,7 +144,7 @@ export class Engine {
     this.pad = pad;
     this.meter = meter;
     this.chimeSynth = chimeSynth;
-    this.nodes = [meter, clip, limiter, makeup, comp, bus, reverb, send, padFilter, vibrato, pad, bass, melody, rain, kick, hat, echo, chimeSynth, arpSynth, ...Object.values(this.voiceMeters)];
+    this.nodes = [meter, clip, limiter, makeup, comp, warmth, bus, reverbTone, reverb, send, hatTone, padFilter, vibrato, pad, bass, melody, rain, kick, hat, echo, chimeSynth, arpSynth, ...Object.values(this.voiceMeters)];
     const freq = (m: number) => Tone.Frequency(m, 'midi').toFrequency();
     this.synths = {
       pad: { trigger: (e, t) => pad.triggerAttackRelease(e.midi.map(freq), e.dur, t, e.vel) },

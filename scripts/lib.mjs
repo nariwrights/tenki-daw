@@ -80,13 +80,16 @@ function installMeter() {
     const hz = m.ctx.sampleRate / an.fftSize;
     let low = 0;
     let high = 0;
+    let air = 0;
     spec.forEach((d, i) => {
       const p = 10 ** (d / 10);
       if (i * hz < 250) low += p;
       else high += p;
+      if (i * hz >= 5000) air += p; // 5kHz 以上：シャリシャリ感のもと
     });
     const share = high / (low + high || 1);
-    return { rms: db(Math.sqrt(sum / buf.length)), peak: db(peak), share, state: m.ctx.state, t: m.ctx.currentTime };
+    const airShare = air / (low + high || 1);
+    return { rms: db(Math.sqrt(sum / buf.length)), peak: db(peak), share, airShare, state: m.ctx.state, t: m.ctx.currentTime };
   };
   // 名札つきで 50ms ごとに記録し続ける（window.__label を変えると区間が変わる）
   window.__rec = [];

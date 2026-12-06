@@ -46,7 +46,8 @@ export const SECTION_NAMES = ['夜明け', '午前', '正午', '午後', '夕暮
 
 // 上限・下限（ここを変えれば効き方の幅が変わる）
 export const RANGES = {
-  temperature: { data: [-5, 35], tempo: [66, 118] },
+  // 全体に急がない質感にするため、暑い日でも 108 まで
+  temperature: { data: [-5, 35], tempo: [66, 108] },
   pressure: { minorBelow: 1005, majorFrom: 1015 },
   humidity: { data: [20, 100], wet: [0.15, 0.7], decay: [2, 8] },
   cloud: { voices: [1, 4] },
