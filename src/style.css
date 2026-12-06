@@ -77,9 +77,9 @@ h1 .err { white-space: normal; overflow-wrap: anywhere; font-size: 0.5em; displa
 .play:focus-visible { outline: 2px solid var(--white); outline-offset: 4px; }
 .play:disabled { cursor: default; opacity: 0.6; }
 
-/* 中：空の上に、今鳴っていることを1文だけ */
+/* 中：空の上に、今鳴っていることを1文だけ。右にミキサー（楽器ごとの細い縦線） */
+.stage { align-self: end; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; min-width: 0; }
 .now {
-  align-self: end;
   font-family: var(--mincho);
   font-size: clamp(17px, 2vw, 22px);
   line-height: 1.7;
@@ -87,6 +87,45 @@ h1 .err { white-space: normal; overflow-wrap: anywhere; font-size: 0.5em; displa
   max-width: 34em;
 }
 .now b { font-weight: 700; }
+
+/* ミキサー：パネルにはしない。縦線1本＝1トラック。線の上を白い帯が音の大きさで伸び縮みする。
+   タップで消音（名前に取り消し線・薄く）、長押しでその楽器だけ（名前に下線、ほかは薄く） */
+.mixer { flex: none; display: flex; gap: 6px; pointer-events: auto; touch-action: manipulation; }
+.strip {
+  background: none;
+  border: 0;
+  color: inherit;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  min-width: 44px;
+  padding: 6px 2px 4px;
+  font: 400 11px var(--gothic);
+  text-shadow: inherit;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.2s ease;
+}
+.strip .meter { position: relative; width: 1px; height: 56px; background: rgba(255, 255, 255, 0.4); transition: background-color 0.2s ease; }
+.strip .meter i {
+  position: absolute;
+  left: -1px;
+  bottom: 0;
+  width: 3px;
+  height: 100%;
+  background: var(--white);
+  transform-origin: bottom;
+  transform: scaleY(var(--lv, 0));
+}
+.strip:hover .meter { background: rgba(255, 255, 255, 0.75); }
+.strip:focus-visible { outline: 1px solid var(--white); outline-offset: 2px; }
+.strip.muted, .mixer.soloing .strip:not(.solo), .strip.empty { opacity: 0.4; }
+.strip.muted .name { text-decoration: line-through; }
+.strip.solo .name { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.strip.pressing .meter { background: var(--white); }
 
 /* 下：時間軸とデータ→音の対応 */
 .axis {
@@ -196,7 +235,10 @@ dl > div.active dd { text-decoration: underline; text-underline-offset: 4px; tex
   dl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
   .axis span.mid { display: none; }
   .now { font-size: 16px; }
+  /* 狭い画面では一文の下にミキサーを置き、一文の幅を確保する */
+  .stage { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .strip .meter { height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .play, dl > div, .styles button { transition: none; }
+  .play, dl > div, .styles button, .strip, .strip .meter { transition: none; }
 }

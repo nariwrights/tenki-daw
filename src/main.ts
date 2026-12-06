@@ -5,7 +5,7 @@ import { fetchObservation, minutesOf, type Observation } from './weather';
 import { SECTION_NAMES, toMusicParams, type MusicParams } from './mapping';
 import { gustLine, headline, rows, sectionLine, styleLine } from './words';
 import { STYLES, STYLE_ORDER, isStyleId, type StyleId } from './styles';
-import { Engine } from './music';
+import { Engine, MIX_TRACKS, type MixId } from './music';
 import { Sky } from './sky';
 import { Gust } from './gust';
 import { watchAxis, watchSky } from './touch';
@@ -23,6 +23,7 @@ const el = {
   rows: $('rows'),
   playhead: $('playhead'),
   styles: $('styles'),
+  mixer: $('mixer'),
 };
 
 const gust = new Gust();
@@ -72,6 +73,7 @@ function render(o: Observation, p: MusicParams) {
   }
 
   renderRows(o, p);
+  renderMixer();
 
   el.now.textContent = `再生すると、今日の観測から作った約${p.seconds}秒の曲がくり返し流れます。空をタップすると音が落ち、横になぞると風が起きます。`;
 }
@@ -132,6 +134,107 @@ el.styles.addEventListener('click', (e) => {
   // 再生中なら次の小節の頭から、止まっていればすぐ
   engine.setStyle(id);
 });
+// ---- ミキサー：トラックごとの細い縦線。タップで消音、長押しでその楽器だけ（ソロ） ----
+const muted = new Set<MixId>();
+let soloTrack: MixId | null = null;
+const LONG_PRESS_MS = 450;
+
+function renderMixer() {
+  const noRain = params ? params.rainPerBar === 0 : false;
+  el.mixer.innerHTML = MIX_TRACKS.map((t) => {
+    const empty = t.id === 'rain' && noRain;
+    const state = soloTrack === t.id ? 'その楽器だけ鳴らしています' : muted.has(t.id) ? '消しています' : '鳴っています';
+    return `<button type="button" class="strip" data-track="${t.id}" aria-pressed="${muted.has(t.id)}" aria-label="${t.name}（${empty ? '今日は雨なし、' : ''}${state}）。タップで消す、長押しでこの楽器だけ"${empty ? ' title="今日は雨が降っていないので鳴りません"' : ''}>
+      <span class="meter" aria-hidden="true"><i></i></span><span class="name">${t.name}</span></button>`;
+  }).join('');
+  updateMixerState();
+}
+function updateMixerState() {
+  el.mixer.classList.toggle('soloing', soloTrack !== null);
+  el.mixer.querySelectorAll<HTMLElement>('.strip').forEach((b) => {
+    const id = b.dataset.track as MixId;
+    b.classList.toggle('muted', muted.has(id) && soloTrack === null);
+    b.classList.toggle('solo', soloTrack === id);
+    b.classList.toggle('empty', id === 'rain' && params?.rainPerBar === 0);
+    b.setAttribute('aria-pressed', String(muted.has(id)));
+  });
+}
+const trackName = (id: MixId) => MIX_TRACKS.find((t) => t.id === id)!.name;
+function applyMix(line: string) {
+  engine.setMix(muted, soloTrack);
+  updateMixerState();
+  if (playing && !warned) {
+    gustShown = false;
+    showLine({ key: '', html: line });
+  }
+}
+function toggleMute(id: MixId) {
+  // ソロ中にタップしたら、まずソロを解く
+  if (soloTrack) {
+    soloTrack = null;
+    return applyMix('すべての楽器に戻しました。');
+  }
+  if (muted.has(id)) muted.delete(id);
+  else muted.add(id);
+  applyMix(muted.has(id) ? `<b>${trackName(id)}</b>を消しました。もう一度タップで戻ります。` : `<b>${trackName(id)}</b>を戻しました。`);
+}
+function toggleSolo(id: MixId) {
+  soloTrack = soloTrack === id ? null : id;
+  applyMix(soloTrack ? `<b>${trackName(id)}</b>だけを鳴らしています。どれかをタップすると全部に戻ります。` : 'すべての楽器に戻しました。');
+}
+
+// 指・マウス：押してすぐ離せば消音、長押しでソロ
+let press: { id: MixId; timer: number; long: boolean; el: HTMLElement } | null = null;
+el.mixer.addEventListener('pointerdown', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('.strip');
+  if (!b || e.button > 0) return;
+  const id = b.dataset.track as MixId;
+  b.classList.add('pressing');
+  press = {
+    id,
+    el: b,
+    long: false,
+    timer: window.setTimeout(() => {
+      if (!press) return;
+      press.long = true;
+      b.classList.remove('pressing');
+      toggleSolo(id);
+    }, LONG_PRESS_MS),
+  };
+});
+const endPress = (commit: boolean) => {
+  if (!press) return;
+  clearTimeout(press.timer);
+  press.el.classList.remove('pressing');
+  if (commit && !press.long) toggleMute(press.id);
+  press = null;
+};
+el.mixer.addEventListener('pointerup', () => endPress(true));
+el.mixer.addEventListener('pointercancel', () => endPress(false));
+el.mixer.addEventListener('pointerleave', () => endPress(false));
+// 長押しで出るメニュー（画像の保存など）を出さない
+el.mixer.addEventListener('contextmenu', (e) => e.preventDefault());
+// キーボード：Enter / Space で消音、Shift を押しながらでソロ
+el.mixer.addEventListener('click', (e) => {
+  if ((e as MouseEvent).detail !== 0) return; // 指・マウスは pointer の方で処理済み
+  const b = (e.target as HTMLElement).closest<HTMLElement>('.strip');
+  if (!b) return;
+  const id = b.dataset.track as MixId;
+  if ((e as MouseEvent).shiftKey) toggleSolo(id);
+  else toggleMute(id);
+});
+
+/** 再生中、毎フレーム：トラックごとの大きさを縦線の帯に映す */
+function drawMixer() {
+  const lv = playing ? engine.trackLevels() : null;
+  el.mixer.querySelectorAll<HTMLElement>('.strip').forEach((b) => {
+    const db = lv?.[b.dataset.track as MixId] ?? -Infinity;
+    // -54dB〜-6dB を 0〜1 に
+    const v = Number.isFinite(db) ? Math.min(1, Math.max(0, (db + 54) / 48)) : 0;
+    b.querySelector('i')!.style.setProperty('--lv', v.toFixed(3));
+  });
+}
+
 // 実際に切り替わった瞬間：一覧を描き直し、再生中なら一文でそのスタイルを説明する
 engine.onStyle = (s) => {
   if (!obs || !params) return;
@@ -148,6 +251,7 @@ function setPlaying(on: boolean) {
   el.playhead.hidden = !on;
   el.rows.classList.toggle('playing', on);
   if (!on) el.rows.querySelectorAll('.active').forEach((d) => d.classList.remove('active'));
+  if (!on) drawMixer();
 }
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -176,6 +280,7 @@ function trackPlayhead() {
   el.playhead.style.opacity = String(0.55 + Math.min(level * 2, 1) * 0.45);
   watchSilence(level);
   watchGust();
+  drawMixer();
   requestAnimationFrame(trackPlayhead);
 }
 
@@ -190,7 +295,8 @@ function watchGust() {
 // 再生中なのに出力が3秒以上ゼロのままなら、確認のお願いを一文の場所に出す
 function watchSilence(level: number) {
   const now = performance.now();
-  if (level > 0.001) {
+  // ミキサーで全部消しているときは、音が出なくて当然なので知らせない
+  if (level > 0.001 || !engine.anyTrackOn()) {
     silentSince = 0;
     if (warned) {
       warned = false;

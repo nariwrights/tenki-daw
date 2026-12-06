@@ -23,6 +23,16 @@ const mod = (a: number, n: number) => ((a % n) + n) % n;
 /** 帯域の区切り（Hz）：低音／中音／中高音／高音（シャリシャリ帯）／超高音 */
 export const BANDS = [0, 250, 2000, 5000, 10000, 24001];
 
+/** ミキサーのトラック。layers は音の層（out() に付けた名前）。ドラムはキック・ハイハット・スネアをまとめる */
+export const MIX_TRACKS = [
+  { id: 'drums', name: 'ドラム', layers: ['kick', 'hat', 'snare'] },
+  { id: 'bass', name: 'ベース', layers: ['bass'] },
+  { id: 'pad', name: '和音', layers: ['pad'] },
+  { id: 'melody', name: '主旋律', layers: ['melody'] },
+  { id: 'rain', name: '雨粒', layers: ['rain'] },
+] as const;
+export type MixId = (typeof MIX_TRACKS)[number]['id'];
+
 /** タップで鳴らしたチャイムの記録（点検用）：鳴った時刻の拍のずれと、音の高さ */
 export interface ChimeLog { time: number; tickOffset: number; midi: number; chord: number; quantized: boolean }
 
@@ -222,6 +232,15 @@ export class Engine {
           r[1] = Math.max(r[1], m);
         }
       }
+    // ミキサー：トラックごとの大きさの測定器。消音のつまみ（dry）の後ろで測るので、消すと針も落ちる
+    this.trackMeters = {};
+    for (const t of MIX_TRACKS) {
+      const m = new Tone.Meter({ smoothing: 0.75 });
+      for (const l of t.layers) this.dry[l]?.connect(m);
+      this.trackMeters[t.id] = m;
+      this.nodes.push(m);
+    }
+    this.applyMix();
     if (this.soloName) this.solo(this.soloName);
 
     // 開発中だけ：層ごと・出口の段ごとに帯域の測定器を付ける（scripts/measure-bands.mjs が読む）
@@ -527,6 +546,43 @@ export class Engine {
     const T = Tone.getTransport();
     if (T.state !== 'started') return null;
     return (T.ticks % T.PPQ) / T.PPQ;
+  }
+
+  // ---- ミキサー（トラックごとの消音・ソロ） ----
+  private muted = new Set<MixId>();
+  private soloTrack: MixId | null = null;
+  private trackMeters: Partial<Record<MixId, Tone.Meter>> = {};
+
+  /** 消音するトラックと、ソロにするトラック（null で解除）を決める。触った音（チャイム・アルペジオ）は対象外 */
+  setMix(muted: Iterable<MixId>, solo: MixId | null) {
+    this.muted = new Set(muted);
+    this.soloTrack = solo;
+    this.applyMix();
+  }
+
+  /** 鳴っているはずのトラックが1つでもあるか（全部消したときに「音が出ていない」と誤って知らせないため） */
+  anyTrackOn(): boolean {
+    return this.soloTrack !== null || MIX_TRACKS.some((t) => !this.muted.has(t.id));
+  }
+
+  private applyMix() {
+    if (this.soloName) return; // 確認用の ?solo= が優先
+    const now = Tone.now();
+    for (const t of MIX_TRACKS) {
+      const on = this.soloTrack ? t.id === this.soloTrack : !this.muted.has(t.id);
+      // 30ms かけて動かす（プツッという音を出さない）
+      for (const l of t.layers) for (const g of [this.dry[l], this.wet[l]]) g?.gain.setTargetAtTime(on ? 1 : 0, now, 0.01);
+    }
+  }
+
+  /** トラックごとのいまの大きさ（dB）。止まっていれば -Infinity */
+  trackLevels(): Record<MixId, number> {
+    const out = {} as Record<MixId, number>;
+    for (const t of MIX_TRACKS) {
+      const v = this.trackMeters[t.id]?.getValue();
+      out[t.id] = typeof v === 'number' ? v : -Infinity;
+    }
+    return out;
   }
 
   /** 楽器ごとのいまの大きさ（dB） */
