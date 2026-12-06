@@ -94,7 +94,16 @@ export class Engine {
     // 触った音（チャイム・アルペジオ）はここを通さず bus へ直接送り、どのスタイルでも埋もれないようにする
     const wobble = new Tone.Vibrato({ frequency: 0.55, depth: 0.12, wet: 0 }).connect(bus);
     const colour = new Tone.Filter({ type: 'lowpass', frequency: 18000, rolloff: -12, Q: 0.5 }).connect(wobble);
-    const songBus = new Tone.Gain(1).connect(colour);
+    // 軽い歪み（ローファイ・ヒップホップ）：輪郭を少し崩す。生まれた高い倍音はすぐ後ろの colour で落とす
+    const drive = new Tone.Distortion({ distortion: 0.4, oversample: '2x', wet: 0 }).connect(colour);
+    const songBus = new Tone.Gain(1).connect(drive);
+    // レコードの針の音（ローファイ）：サーッという床のノイズ＋プツプツ。どちらも 1.5kHz から上を急に落とし、
+    // さらに colour（ローファイでは 1.7kHz・急な傾き）を通るので、イヤホンで刺さる帯域にはほとんど残らない
+    const vinylGain = new Tone.Gain(0).connect(songBus);
+    const vinylTone = new Tone.Filter({ type: 'lowpass', frequency: 1500, rolloff: -24, Q: 0.4 }).connect(vinylGain);
+    const vinylBed = new Tone.Noise({ type: 'pink', volume: -40 }).connect(vinylTone);
+    vinylBed.sync().start(0);
+    const crackle = new Tone.NoiseSynth({ noise: { type: 'white' }, envelope: { attack: 0.0005, decay: 0.012, sustain: 0 }, volume: -20 }).connect(vinylTone);
     const reverbReturn = new Tone.Gain(1).connect(songBus);
     this.dry.reverb = reverbReturn;
     const reverbTone = new Tone.Filter({ type: 'lowpass', frequency: 1800, rolloff: -12, Q: 0.5 }).connect(reverbReturn);
@@ -197,7 +206,7 @@ export class Engine {
     this.pad = pad;
     this.meter = meter;
     this.chimeSynth = chimeSynth;
-    this.nodes = [meter, clip, limiter, makeup, comp, warmth, bus, wobble, colour, songBus, styleEcho, snareTone, snareNoise, snareBody, reverbTone, reverb, send, hatTone, melodyTone, padFilter, vibrato, pad, bass, melody, rain, kick, hat, echo, chimeSynth, arpSynth, ...Object.values(this.voiceMeters), ...layerNodes];
+    this.nodes = [meter, clip, limiter, makeup, comp, warmth, bus, wobble, colour, drive, vinylGain, vinylTone, vinylBed, crackle, songBus, styleEcho, snareTone, snareNoise, snareBody, reverbTone, reverb, send, hatTone, melodyTone, padFilter, vibrato, pad, bass, melody, rain, kick, hat, echo, chimeSynth, arpSynth, ...Object.values(this.voiceMeters), ...layerNodes];
     // 鳴らした音の高さの範囲（点検用）
     this.noteRange = {};
     for (const step of score)
@@ -244,7 +253,17 @@ export class Engine {
       this.style = s;
       T.bpm.setValueAtTime(styledTempo(p, s), time);
       colour.frequency.setValueAtTime(s.colourHz, time);
+      colour.rolloff = s.colourRolloff;
       wobble.wet.setValueAtTime(s.wobble, time);
+      wobble.frequency.setValueAtTime(s.wobbleHz, time);
+      wobble.depth.setValueAtTime(s.wobbleDepth, time);
+      drive.wet.setValueAtTime(s.drive, time);
+      vinylGain.gain.setValueAtTime(s.vinyl, time);
+      snareNoise.volume.setValueAtTime(s.snare.noiseDb, time);
+      snareBody.volume.setValueAtTime(s.snare.bodyDb, time);
+      snareNoise.envelope.decay = s.snare.decay;
+      hat.volume.setValueAtTime(s.hatDb, time);
+      if (!s.detune) melody.detune.setValueAtTime(0, time);
       styleEcho.wet.setValueAtTime(s.echo, time);
       melody.volume.setValueAtTime(s.melodyDb, time);
       padFilter.baseFrequency = s.padFilterHz;
@@ -285,7 +304,11 @@ export class Engine {
         } else if (e.track === 'bass') {
           if (st.bass === 'score') this.synths!.bass.trigger(e, t);
         } else if (e.track === 'melody') {
-          if (st.melody === 'score' && stepHash(step) < st.melodyKeep) this.synths!.melody.trigger(e, t);
+          if (st.melody === 'score' && stepHash(step) < st.melodyKeep) {
+            // ローファイ：音ごとに少しだけ音程がよれる（伸びたテープ）
+            if (st.detune) melody.detune.setValueAtTime((stepHash(step + 7) * 2 - 1) * st.detune, t);
+            this.synths!.melody.trigger(e, t);
+          }
         } else if (e.track === 'pad' && st.pad7th) {
           this.synths!.pad.trigger({ ...e, midi: [...e.midi, degreeToMidi(p, chord + 6, 4)] }, t);
         } else this.synths![e.track].trigger(e, t);
@@ -305,6 +328,11 @@ export class Engine {
             snareBody.triggerAttackRelease('G2', '16n', t, h.vel);
           }
         }
+      }
+      // 針のプツプツ：16分音符の中のばらばらな位置に、ばらばらな強さで（拍に揃わないのが本物らしい）
+      if (st.vinyl > 0 && Math.random() < 0.45) {
+        const r = Math.random();
+        crackle.triggerAttackRelease(0.01, time + r * (15 / T.bpm.getValueAtTime(time)), 0.15 + 0.85 * Math.random() ** 2);
       }
       if (announce || step % sectionLen === 0) {
         const section = Math.floor(step / sectionLen);

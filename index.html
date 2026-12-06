@@ -24,6 +24,7 @@
         <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" id="playIcon"><path d="M5 3l12 7-12 7z" /></svg>
         <span id="playLabel">準備中</span>
       </button>
+      <div class="styles" id="styles" role="radiogroup" aria-label="スタイル（曲の味付け）"></div>
     </header>
 
     <p class="now" id="now" aria-live="polite"></p>
@@ -31,10 +32,7 @@
     <section class="bottom" aria-label="今日の観測と音の対応">
       <div class="axis" id="axis" role="slider" tabindex="0" aria-label="場面（日の出から日の入まで）。なぞるか矢印キーで移動" aria-valuemin="0" aria-valuemax="4" aria-valuenow="0" aria-valuetext="夜明け"></div>
       <dl id="rows"></dl>
-      <div class="foot">
-        <div class="styles" id="styles" role="radiogroup" aria-label="スタイル"></div>
-        <p class="credit">天気データ <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a></p>
-      </div>
+      <p class="credit">天気データ <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a></p>
     </section>
   </div>
   <script type="module" src="/src/main.ts"></script>
