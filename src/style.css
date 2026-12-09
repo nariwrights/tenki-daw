@@ -237,7 +237,31 @@ dl > div.active dd { text-decoration: underline; text-underline-offset: 4px; tex
   text-decoration-thickness: 1px;
 }
 .styles button:focus-visible { outline: 1px solid var(--white); outline-offset: 2px; }
-.credit { font-size: 11px; opacity: 0.75; margin-top: 12px; }
+/* いちばん下の行：左に出典、右に「この曲を持ち帰る」小さな文字のボタン（パネルにはしない） */
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 20px; margin-top: 12px; }
+.tools { display: flex; gap: 20px; }
+.tools button, .tools a {
+  background: none;
+  border: 0;
+  padding: 12px 0;
+  margin: -12px 0;
+  color: inherit;
+  font: 400 12px var(--gothic);
+  text-shadow: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  opacity: 0.85;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.2s ease;
+}
+.tools a { font-weight: 700; opacity: 1; }
+.tools a[hidden], .tools button[hidden] { display: none; }
+.tools button:hover:not(:disabled), .tools a:hover { opacity: 1; }
+.tools button:disabled { cursor: progress; text-decoration: none; opacity: 0.7; }
+.tools button:focus-visible, .tools a:focus-visible { outline: 1px solid var(--white); outline-offset: 2px; }
+.credit { font-size: 11px; opacity: 0.75; }
 .credit a { color: inherit; }
 .credit a:focus-visible { outline: 1px solid var(--white); outline-offset: 2px; }
 
@@ -259,5 +283,5 @@ dl > div.active dd { text-decoration: underline; text-underline-offset: 4px; tex
   .strip .meter { height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .play, dl > div, .styles button, .strip, .strip .meter { transition: none; }
+  .play, dl > div, .styles button, .strip, .strip .meter, .tools button, .tools a { transition: none; }
 }

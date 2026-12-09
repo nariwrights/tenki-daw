@@ -1,6 +1,6 @@
 // 天気の読み取り（parseWeek）のテスト：今日は現在値、過去の日は正午の値で代表させること
 import { describe, expect, it } from 'vitest';
-import { parseWeek } from './weather';
+import { addDays, daysBetween, parseWeek, pinFrom, tokyoToday } from './weather';
 
 const DATES = ['2026-12-04', '2026-12-05', '2026-12-06'];
 const hours = DATES.flatMap((d) => Array.from({ length: 24 }, (_, h) => `${d}T${String(h).padStart(2, '0')}:00`));
@@ -63,6 +63,28 @@ describe('天気の読み取り', () => {
     (r.hourly as { pressure_msl: (number | null)[] }).pressure_msl[12] = null;
     expect(parseWeek(r).map((o) => o.date)).toEqual(['2026-12-05', '2026-12-06']);
     expect(() => parseWeek(reply({ current: { time: '2026-12-06T13:45' } }))).toThrow();
+  });
+
+  it('共有リンクの時刻指定：その日のその時刻の15分ごとの値を使う（今日でも「いま」より優先）', () => {
+    const m = { minutely_15: { time: ['2026-12-05T13:30', '2026-12-05T13:45'], temperature_2m: [9, 9.5], relative_humidity_2m: [55, 56], pressure_msl: [1020, 1021], cloud_cover: [10, 12], wind_speed_10m: [1, 1.2], wind_direction_10m: [0, 10], precipitation: [0, 0.1], weather_code: [1, 2] } };
+    const pin = pinFrom(m, '2026-12-05', '13:45');
+    const y = parseWeek(reply(), pin)[1];
+    expect(y.kind).toBe('at');
+    expect(y.time).toBe('2026-12-05T13:45');
+    expect(y.temperature).toBe(9.5);
+    expect(y.precipitation).toBe(0.1);
+    expect(pinFrom(m, '2026-12-05', '14:00')).toBeUndefined(); // ない時刻は使わない（正午の値に戻る）
+  });
+
+  it('「いま」を含まない返事（古い日だけ）も読める', () => {
+    const w = parseWeek({ ...reply(), current: undefined });
+    expect(w.map((o) => o.kind)).toEqual(['noon', 'noon', 'noon']);
+  });
+
+  it('日付の計算（日本時間の今日・n日後・何日離れているか）', () => {
+    expect(tokyoToday(new Date('2026-12-08T15:30:00Z'))).toBe('2026-12-09'); // 日本時間では翌日の0:30
+    expect(addDays('2026-03-01', -1)).toBe('2026-02-28');
+    expect(daysBetween('2026-11-29', '2026-12-06')).toBe(7);
   });
 
   it('日ごとの列がない返事（今日だけ）も読める', () => {

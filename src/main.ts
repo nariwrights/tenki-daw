@@ -1,7 +1,8 @@
 // 画面のまとめ役：天気を取る → 音の設定に変える → 空を描く → ボタンで再生
 import * as Tone from 'tone';
 import { LOCATION } from './config';
-import { fetchWeek, minutesOf, type Observation } from './weather';
+import { daysBetween, fetchWeek, minutesOf, tokyoToday, type DayRequest, type Observation } from './weather';
+import { renderWav } from './export';
 import { SECTION_NAMES, toMusicParams, type MusicParams } from './mapping';
 import { dateWords, dayName, gustLine, headline, rows, sectionLine, styleLine } from './words';
 import { STYLES, STYLE_ORDER, isStyleId, type StyleId } from './styles';
@@ -26,6 +27,9 @@ const el = {
   mixer: $('mixer'),
   prevDay: $<HTMLButtonElement>('prevDay'),
   nextDay: $<HTMLButtonElement>('nextDay'),
+  share: $<HTMLButtonElement>('share'),
+  wav: $<HTMLButtonElement>('wav'),
+  wavLink: $<HTMLAnchorElement>('wavLink'),
 };
 
 const gust = new Gust();
@@ -60,7 +64,8 @@ let builtFor: MusicParams | null = null;
 /** 取得した日々（古い順、最後が今日）と、いま選んでいる日 */
 let week: Observation[] = [];
 let dayIdx = 0;
-const daysAgo = () => week.length - 1 - dayIdx;
+/** その日が今日から何日前か（共有リンクで古い日を開くと、並びの最後が今日とは限らない） */
+const daysAgo = (o: Observation | null = obs) => (o ? Math.max(0, daysBetween(o.date, tokyoToday())) : 0);
 let playing = false;
 
 el.place.textContent = LOCATION.name;
@@ -76,7 +81,9 @@ function render(o: Observation, p: MusicParams) {
   const phrases = (line: string) => line.split(/(?<=、)/).map((t) => `<span class="nw">${escape(t)}</span>`).join('');
   el.headline.innerHTML = `<span>${phrases(h.line1)}</span><br><span>${phrases(h.line2)}</span>`;
   // 今日は観測時刻、過去の日は「昨日・正午の値」のように何の値かを示す
-  el.obsTime.textContent = o.kind === 'now' ? `観測 ${o.time.slice(11, 16)}` : `${dayName(daysAgo())}・正午の値`;
+  // 共有リンクで時刻が指定された日は「その時刻の値」
+  const hm = o.time.slice(11, 16);
+  el.obsTime.textContent = o.kind === 'now' ? `観測 ${hm}` : o.kind === 'at' ? `${dayName(daysAgo())}・${hm}の値` : `${dayName(daysAgo())}・正午の値`;
   renderDayNav();
 
   // 時間軸：日の出〜日の入を4等分
@@ -91,15 +98,15 @@ function render(o: Observation, p: MusicParams) {
     .join('');
   // いま（観測時刻）の印：横方向が1日の時刻であることを示す
   const nowF = (minutesOf(o.time) - rise) / span;
-  if (o.kind === 'now' && nowF >= 0 && nowF <= 1) {
-    el.axis.insertAdjacentHTML('beforeend', `<i class="nowmark" style="left:${nowF * 100}%"><em>いま</em></i>`);
+  if (o.kind !== 'noon' && nowF >= 0 && nowF <= 1) {
+    el.axis.insertAdjacentHTML('beforeend', `<i class="nowmark" style="left:${nowF * 100}%"><em>${o.kind === 'now' ? 'いま' : hm}</em></i>`);
   }
 
   renderRows(o, p);
   renderMixer();
 
-  const from = o.kind === 'now' ? '今日の観測' : `${dayName(daysAgo())}（${dateWords(o.date).short}）の天気`;
-  el.now.textContent = `再生すると、${from}から作った約${p.seconds}秒の曲がくり返し流れます。空をタップすると音が落ち、横になぞると風が起きます。`;
+  const from = o.kind === 'now' ? '今日の観測' : o.kind === 'at' ? `${dayName(daysAgo())}（${dateWords(o.date).short}）${hm}の天気` : `${dayName(daysAgo())}（${dateWords(o.date).short}）の天気`;
+  el.now.textContent = `再生すると、${from}から作った約${Math.round(p.seconds / engine.style.tempoMul)}秒の曲がくり返し流れます。空をタップすると音が落ち、横になぞると風が起きます。`;
 }
 
 let currentSection = 0;
@@ -147,8 +154,9 @@ let chosenStyle: StyleId = engine.style.id;
 renderStyles();
 el.styles.addEventListener('click', (e) => {
   const id = (e.target as HTMLElement).closest<HTMLElement>('[data-style]')?.dataset.style;
-  if (!isStyleId(id) || id === chosenStyle) return;
+  if (!isStyleId(id) || id === chosenStyle || exporting) return;
   chosenStyle = id;
+  resetWav();
   renderStyles();
   try {
     localStorage.setItem(STYLE_KEY, id);
@@ -157,6 +165,8 @@ el.styles.addEventListener('click', (e) => {
   }
   // 再生中なら次の小節の頭から、止まっていればすぐ
   engine.setStyle(id);
+  // まだ一度も再生していないと、切り替わりの知らせ（onStyle）が来ないので、ここで一覧と説明を描き直す
+  if (!playing && obs && params) render(obs, params);
 });
 // ---- ミキサー：トラックごとの細い縦線。タップで消音、長押しでその楽器だけ（ソロ） ----
 const muted = new Set<MixId>();
@@ -187,6 +197,7 @@ const trackName = (id: MixId) => MIX_TRACKS.find((t) => t.id === id)!.name;
 function applyMix(line: string) {
   engine.setMix(muted, soloTrack);
   updateMixerState();
+  resetWav(); // 書き出したファイルは前の鳴らし方なので作り直す
   if (playing && !warned) {
     gustShown = false;
     showLine({ key: '', html: line });
@@ -392,7 +403,7 @@ async function play(fromStep = 0) {
 }
 
 el.play.addEventListener('click', async () => {
-  if (!params) return;
+  if (!params || exporting) return;
   if (playing) {
     engine.stop();
     setPlaying(false);
@@ -405,7 +416,7 @@ el.play.addEventListener('click', async () => {
 watchSky(skyCanvas, {
   // タップ：その高さの音程のチャイム。再生中は次の16分音符の頭で、その時の和音の音で鳴る
   tap: async (x, y) => {
-    if (!params) return;
+    if (!params || exporting) return;
     await ensureAudio();
     const log = engine.chime(1 - y / innerHeight);
     if (log) Tone.getDraw().schedule(() => sky.drop(x, y), log.time);
@@ -425,7 +436,7 @@ watchSky(skyCanvas, {
 let scrubF: number | null = null;
 watchAxis(el.axis, {
   scrub: async (f, phase) => {
-    if (!params || !obs) return;
+    if (!params || !obs || exporting) return;
     scrubF = phase === 'end' ? null : f;
     // 時間軸の操作ははっきりした意思なので、風の一文より場面の一文を優先する
     gustShown = false;
@@ -437,7 +448,7 @@ watchAxis(el.axis, {
     engine.jumpTo(f);
   },
   step: async (delta) => {
-    if (!params) return;
+    if (!params || exporting) return;
     const n = SECTION_NAMES.length;
     const target = delta === 'first' ? 0 : delta === 'last' ? n - 1 : Math.min(n - 1, Math.max(0, currentSection + delta));
     const f = (target + 0.001) / n;
@@ -454,13 +465,14 @@ if (import.meta.env.DEV) Object.assign(window, { __tenki: { engine, gust, Tone }
 function renderDayNav() {
   el.prevDay.disabled = dayIdx <= 0;
   el.nextDay.disabled = dayIdx >= week.length - 1;
-  el.prevDay.setAttribute('aria-label', dayIdx > 0 ? `${dayName(daysAgo() + 1)}の天気の曲にする` : 'これより前の日はありません');
-  el.nextDay.setAttribute('aria-label', dayIdx < week.length - 1 ? `${dayName(daysAgo() - 1)}の天気の曲にする` : 'いまは今日です');
+  el.prevDay.setAttribute('aria-label', dayIdx > 0 ? `${dayName(daysAgo(week[dayIdx - 1]))}の天気の曲にする` : 'これより前の日はありません');
+  el.nextDay.setAttribute('aria-label', dayIdx < week.length - 1 ? `${dayName(daysAgo(week[dayIdx + 1]))}の天気の曲にする` : 'これより後の日はありません');
 }
 
 /** i 番目の日（古い順）に切り替える。再生中なら、その日の曲を頭から鳴らし直す */
 async function selectDay(i: number) {
-  if (i < 0 || i >= week.length) return;
+  if (i < 0 || i >= week.length || exporting) return;
+  resetWav();
   const wasPlaying = playing;
   if (playing) {
     engine.stop();
@@ -478,10 +490,101 @@ async function selectDay(i: number) {
 el.prevDay.addEventListener('click', () => selectDay(dayIdx - 1));
 el.nextDay.addEventListener('click', () => selectDay(dayIdx + 1));
 
+// ---- この日のこの曲をリンクで送る ----
+// リンクには日付・ジャンル、今日の曲なら観測時刻も入れる。開いた人は同じ数値から同じ曲を組み立てる
+// （日付が乱数の種なので、数値が同じなら旋律も同じになる）
+function shareUrl(): string {
+  const q = new URLSearchParams();
+  if (obs) {
+    q.set('date', obs.date);
+    if (obs.kind !== 'noon') q.set('at', obs.time.slice(11, 16));
+  }
+  q.set('style', chosenStyle);
+  return `${location.origin}${location.pathname}?${q}`;
+}
+function linkRequest(): DayRequest | undefined {
+  const q = new URLSearchParams(location.search);
+  const date = q.get('date') ?? '';
+  const at = q.get('at') ?? '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return undefined;
+  return { date, ...(/^\d{2}:\d{2}$/.test(at) ? { at } : {}) };
+}
+let shareTimer = 0;
+el.share.addEventListener('click', async () => {
+  if (!obs) return;
+  const url = shareUrl();
+  const title = `${LOCATION.name}・${dateWords(obs.date).short}の天気から作った曲（${STYLES[chosenStyle].name}）`;
+  // スマホは共有の画面（LINE・メッセージなど）を開く。パソコンはリンクをコピーする
+  if (matchMedia('(pointer: coarse)').matches && navigator.share) {
+    try {
+      await navigator.share({ title, text: title, url });
+    } catch {
+      /* 閉じただけ */
+    }
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    el.share.textContent = 'リンクをコピーしました';
+    clearTimeout(shareTimer);
+    shareTimer = window.setTimeout(() => (el.share.textContent = 'リンクを送る'), 2200);
+  } catch {
+    prompt('このリンクをコピーしてください', url);
+  }
+});
+
+// ---- WAV で書き出す ----
+// 1回目のタップで録音（数秒〜十数秒）、できたら「保存する」に変わる。
+// スマホは時間のかかる処理のあとに自動で保存させてもらえないことがあるので、保存は必ずもう1回のタップで行う
+let exporting = false;
+let wavToken = 0;
+function resetWav() {
+  wavToken++;
+  if (el.wavLink.href) URL.revokeObjectURL(el.wavLink.href);
+  el.wavLink.removeAttribute('href');
+  el.wavLink.hidden = true;
+  el.wav.hidden = false;
+}
+el.wav.addEventListener('click', async () => {
+  if (!params || !obs || exporting) return;
+  // 書き出しの間は、画面の再生を止める（音の出口を一時的に録音用に切り替えるため）
+  if (playing) {
+    engine.stop();
+    setPlaying(false);
+  }
+  exporting = true;
+  const token = ++wavToken;
+  el.wav.disabled = true;
+  el.play.disabled = true;
+  el.wav.textContent = '書き出し中…';
+  el.now.textContent = `約${Math.round(params.seconds / engine.style.tempoMul)}秒の曲を、音を出さずに頭から1周録音しています。曲の長さの半分〜同じくらいの時間がかかります。`;
+  try {
+    const blob = await renderWav(params, chosenStyle, muted, soloTrack, (f) => {
+      if (token === wavToken) el.wav.textContent = `書き出し中 ${Math.round(f * 100)}%`;
+    });
+    if (token !== wavToken) return;
+    el.wavLink.href = URL.createObjectURL(blob);
+    el.wavLink.download = `tenki-daw_${obs.date}${obs.kind === 'noon' ? '' : `_${obs.time.slice(11, 16).replace(':', '')}`}_${chosenStyle}.wav`;
+    el.wavLink.textContent = `保存する（${(blob.size / 1e6).toFixed(1)}MB）`;
+    el.wavLink.hidden = false;
+    el.wav.hidden = true;
+    el.now.textContent = 'できました。「保存する」で WAV ファイルを保存できます。';
+  } catch (e) {
+    el.now.textContent = `書き出しに失敗しました（${e instanceof Error ? e.message : String(e)}）。もう一度お試しください。`;
+  } finally {
+    exporting = false;
+    el.wav.disabled = false;
+    el.wav.textContent = 'WAVで書き出す';
+    el.play.disabled = false;
+  }
+});
+
 async function load() {
   try {
-    week = await fetchWeek();
-    await selectDay(week.length - 1);
+    const req = linkRequest();
+    week = await fetchWeek(req);
+    const linked = req ? week.findIndex((o) => o.date === req.date) : -1;
+    await selectDay(linked >= 0 ? linked : week.length - 1);
     el.play.disabled = false;
     el.playLabel.textContent = '聴く';
   } catch (e) {

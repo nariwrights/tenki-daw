@@ -136,6 +136,7 @@ export class Engine {
     const vinylTone = new Tone.Filter({ type: 'lowpass', frequency: 1500, rolloff: -24, Q: 0.4 }).connect(vinylGain);
     const vinylBed = new Tone.Noise({ type: 'pink', volume: -40 }).connect(vinylTone);
     vinylBed.sync().start(0);
+    this.vinylBed = vinylBed;
     const crackle = new Tone.NoiseSynth({ noise: { type: 'white' }, envelope: { attack: 0.0005, decay: 0.012, sustain: 0 }, volume: -20 }).connect(vinylTone);
     const reverbReturn = new Tone.Gain(1).connect(songBus);
     this.dry.reverb = reverbReturn;
@@ -407,6 +408,24 @@ export class Engine {
     this.loop?.start(0);
     T.start('+0.05');
   }
+
+  /**
+   * 書き出し用：曲を頭から1周だけ鳴らす（くり返さない）。戻り値は曲の長さ（秒）。
+   * 最後の音の余韻（リバーブ）は、止めたあとも自然に消えるまで残る
+   */
+  startOnce(): number {
+    const T = Tone.getTransport();
+    const p = this.params!;
+    T.loop = false;
+    T.position = 0;
+    this.offset = 0;
+    this.pendingJump = null;
+    this.loop?.start(0).stop(`${p.totalBars}m`);
+    this.vinylBed?.stop(`${p.totalBars}m`);
+    T.start(0);
+    return (p.totalBars * 4 * 60) / styledTempo(p, this.style);
+  }
+  private vinylBed?: Tone.Noise;
 
   /** スタイルを選ぶ。再生中なら次の小節の頭から、止まっていればすぐに変わる */
   setStyle(id: StyleId) {
